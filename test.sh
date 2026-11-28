@@ -153,8 +153,12 @@ grep -qE ' T02 review\.verdict verdict=changes round=1 must_fix=1 by=test$' $L |
 "$xs" reviewed T02 approve >/dev/null 2>&1 && fail "xs reviewed recorded a second verdict for round 1"
 "$xs" review T02 >/dev/null && "$xs" reviewed T02 approve >/dev/null || fail "xs review did not open round 2"
 grep -qE ' T02 review\.verdict verdict=approve round=2 must_fix=0 by=test$' $L || fail "xs reviewed wrote no approval"
+for r in 3 4; do
+  "$xs" review T02 >/dev/null
+  "$xs" reviewed T02 changes --must-fix 2 2>&1 >/dev/null | grep -q 'stop after' && fail "xs reviewed warned on round $r, before the fifth"
+done
 "$xs" review T02 >/dev/null
-"$xs" reviewed T02 changes --must-fix 2 2>&1 >/dev/null | grep -q 'stop after three review rounds' || fail "xs reviewed did not warn on round 3"
+"$xs" reviewed T02 changes --must-fix 2 2>&1 >/dev/null | grep -q 'stop after five review rounds' || fail "xs reviewed did not warn on round 5"
 "$xs" status T02 | grep -q '^T02: doing' || fail "a review changed the task's state"
 "$here/scripts/flow" >/dev/null || fail "flow failed on the review events"
 echo 'WIP limit: 2' > AGENTS.md && git commit -q -m wip -- AGENTS.md

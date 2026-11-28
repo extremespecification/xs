@@ -253,7 +253,7 @@ Approval of the spec is the principal human decision in XS, at any hour: a spec 
 
 - **Review every change with an agent that did not write it**, on a stronger model, read-only. (P3; level 1) Evidence (E29): reviews found must-fix bugs the tests had missed.
 - **Triage each finding before fixing.** Reproduce it; rate it `must-fix`, `should-fix` or `nit`; route it: patch, defer to a task, or ask the owner. Dismiss a finding only with a written reason. (P3; level 1) Evidence: none.
-- **Stop after three review rounds on one change.** A third round with must-fix findings indicates a defect in the spec: return to Definition. When the owner is not there to answer, block the rest of the chain and continue with another chain. From level 3 the lead records each round with `xs review <task>` and its verdict with `xs reviewed <task> approve|changes --must-fix <n>`: `xs` counts the rounds, so the third is read from the ledger, not remembered. (P4; level 1) Evidence (E21) shows the loops; the limit of three comes from BMAD and is not measured.
+- **Stop after five review rounds on one change.** A fifth round with must-fix findings indicates a defect in the spec: return to Definition. When the owner is not there to answer, block the rest of the chain and continue with another chain. From level 3 the lead records each round with `xs review <task>` and its verdict with `xs reviewed <task> approve|changes --must-fix <n>`: `xs` counts the rounds, so the fifth is read from the ledger, not remembered. (P4; level 1) Evidence (E21) shows the loops; the limit was three, from BMAD, and is not measured: the owner raised it to five on 28 November 2026, after three rounds left reviewable changes blocked with one must-fix each.
 
 ### Gate
 

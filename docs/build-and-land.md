@@ -44,7 +44,7 @@ With `OTEL_EXPORTER_OTLP_ENDPOINT` set, each run also goes to your observability
 
 ## The cycle of one task
 
-An implementer builds the task and reports in five points. The lead routes the report. A new reviewer reads the diff. The lead triages each finding; an implementer on the Fix brief patches the ones routed to patch. The lead reruns the checks. Review and fix repeat for at most three rounds ([PROTOCOL §6](../PROTOCOL.md#review)).
+An implementer builds the task and reports in five points. The lead routes the report. A new reviewer reads the diff. The lead triages each finding; an implementer on the Fix brief patches the ones routed to patch. The lead reruns the checks. Review and fix repeat for at most five rounds ([PROTOCOL §6](../PROTOCOL.md#review)).
 
 ### Route the report
 

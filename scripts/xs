@@ -902,7 +902,7 @@ def open_round(tid, evs):
 
 def cmd_review(args):
     """The lead opens a review round of a doing task; the tool counts the rounds, so that
-    "stop after three review rounds" reads from the ledger."""
+    "stop after five review rounds" reads from the ledger."""
     if len(args) != 1:
         die("usage: xs review T12")
     tid = args[0]
@@ -935,8 +935,8 @@ def cmd_reviewed(args):
         return [ev(tid, "review.verdict", verdict=verdict, round=rnd, must_fix=must, by=actor())], [], f"xs: reviewed {tid} round {rnd}", rnd
     rnd = txn(prepare)
     print(f"{tid} review round {rnd} {verdict}")
-    if verdict == "changes" and int(rnd) >= 3:
-        print(f"xs: warning: round {rnd} asks for changes; PROTOCOL §6 says stop after three review rounds "
+    if verdict == "changes" and int(rnd) >= 5:
+        print(f"xs: warning: round {rnd} asks for changes; PROTOCOL §6 says stop after five review rounds "
               "and return to Definition", file=sys.stderr)
 
 

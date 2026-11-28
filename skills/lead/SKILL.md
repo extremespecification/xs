@@ -58,7 +58,7 @@ For each task, in order:
 3. **Review.** Record the round with `xs review <task>`. Spawn a new `reviewer` agent with its brief on `<base>..<branch>`.
 4. **Triage each finding.** Reproduce it. Rate it (`must-fix`, `should-fix`, `nit`) and route it (patch, defer to a task, ask the owner). Dismiss a finding only with a written reason in the Log. Record the verdict with `xs reviewed <task> approve|changes --must-fix <n>`.
 5. **Fix.** Spawn the `implementer` agent with the findings routed to patch (the Fix brief). Review again after a `must-fix`.
-6. **Stop after three rounds.** A third round with `must-fix` findings indicates a defect in the spec. Return to step 3 with the owner. When the owner is not there to answer, block the rest of the chain and continue with another chain.
+6. **Stop after five rounds.** A fifth round with `must-fix` findings indicates a defect in the spec. Return to step 3 with the owner. When the owner is not there to answer, block the rest of the chain and continue with another chain.
 7. **Verify.** Run the checks on the branch yourself. Open the UI if one exists.
 
 Save screenshots the owner pasted to a file and pass the path.
