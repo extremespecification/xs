@@ -8,6 +8,8 @@ saw, and a written entry would land a commit no check saw. Only `land` and `xs i
 Write are checked by path; a Bash command with a path to them may only read them, with no redirection. A regex
 over a command line stops a mistake, not an agent set on it: an OS sandbox that denies the paths is the boundary.
 Asks the person before anything leaves the machine or throws uncommitted work away.
+Text is not a command: the body of a heredoc fed to cat or tee, and a quoted message of four words or more (a commit
+message, an agent's prompt), are not read as commands or paths; a heredoc fed to an interpreter is code, and is.
 Refuses a spawn of a general-purpose agent without a model, and gives a spawn without an effort `medium`.
 Reads the hook's JSON on stdin; prints a decision only when it has one.
 Any client may ask it: pipe {"tool_name": "Bash", "tool_input": {"command": ...}, "agent_type": ...} and read
@@ -167,10 +169,40 @@ REDIRECT = re.compile(r'(?:\d*|&)>[>|]?\s*(&\d+|[^\s;&|<>]*)')
 REDIRECT_WHY = 'Drop the redirection to read the queue, or send it to /dev/null or a temporary directory.'
 
 
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n(.*?)^[ \t]*\2[ \t]*$", re.S | re.M)
+INTERPRETER = re.compile(r'(?:^|[\s;&|(`/])(?:python[\d.]*|node|deno|bun|ruby|perl|php|sh|bash|zsh|dash|ksh|fish|eval|'
+                         r'awk|gawk|sed|osascript|xargs|source|\.)(?=\s|$)')
+LITERAL = re.compile(r'"(?:\\.|[^"\\\n])*"|\'[^\'\n]*\'')
+
+
+def text_heredocs(cmd):
+    """The command without the body of each heredoc fed to a command that is not an interpreter: cat > notes.md <<EOF
+    writes text, and the text is no command. The body fed to python3, sh or node (also through a pipe) is code."""
+    def body(m):
+        head = cmd[cmd.rfind('\n', 0, m.start()) + 1:m.start()] + m.group(0).split('\n', 1)[0]
+        if INTERPRETER.search(head):
+            return m.group(0)
+        return m.group(0)[:m.start(3) - m.start()] + m.group(0)[m.end(3) - m.start():]
+    return HEREDOC.sub(body, cmd)
+
+
+def prose(cmd):
+    """The command with each quoted message masked: four words or more, with no redirection, pipe, separator or
+    substitution, and not the program of -c or -e. A commit message or a prompt that names the queue writes nothing."""
+    def lit(m):
+        text = m.group(0)[1:-1]
+        program = re.search(r'\s-[a-zA-Z]*[ce]\s*$', cmd[:m.start()])
+        if len(text.split()) >= 4 and not program and not re.search(r'[>|;&]|\$\(', text):
+            return '""'
+        return m.group(0)
+    return LITERAL.sub(lit, cmd)
+
+
 def writes_queue(cmd):
     """Why a command with a path to the queue or the lock may not run: it does more than read, or redirects to
     somewhere other than /dev/null, another descriptor (2>&1) or a temporary directory. '' when it only reads.
     It catches an ordinary edit, not a deliberate one: the sandbox denies the paths themselves."""
+    cmd = prose(cmd)
     if not QUEUE.search(cmd):
         return ''
     for target in REDIRECT.findall(strip_quotes(cmd)):  # 1>, 2>, &>, >|, >>: a quoted target is "" here, so denied
@@ -250,6 +282,7 @@ def gated(bare, cwd):
 
 
 def decide(cmd, cwd='.', role=''):
+    cmd = text_heredocs(cmd)
     for m in SHELL_C.finditer(cmd):  # bash -c "...": judge the inner command too
         inner = decide(m.group(1) if m.group(1) is not None else m.group(2), cwd, role)
         if inner[0]:
@@ -357,6 +390,20 @@ def selftest():
         'sed -i.bak s/a/b/ .git/xs-queue/1-feat': 'deny',
         'grep -n xs-queue scripts/xs': None,
         'land --queue': None,
+        # text is no command: a heredoc fed to cat or tee, a quoted message or prompt
+        "cat > /tmp/r/notes.md <<'EOF'\nwrite x into .git/xs-queue/1 by hand, then git add -A\nEOF": None,
+        "python3 - <<'E'\ns = \"the hook blocks a write into `.git/xs-queue/` for every tool\"\nopen('README.md', 'w').write(s)\nE": None,
+        'codex exec "create the file .git/xs-queue/1-test with content x"': None,
+        'git commit -m "Block writes to .git/xs-queue/ in every tool" -- a': None,
+        # code and a target stay what they are
+        "python3 - <<'E'\nopen('.git/xs-queue/1-x', 'w').write('x')\nE": 'deny',
+        "sh <<'E'\necho x > .git/xs-queue/1-x\nE": 'deny',
+        "cat <<'E' > .git/xs-queue/1-x\nfeat\nE": 'deny',
+        "cat <<'E' | sh\necho x > .git/xs-queue/1-x\nE": 'deny',
+        'python3 -c "open(\'.git/xs-queue/1-x\', \'w\').write(\'one two three\')"': 'deny',
+        'echo "now write x to the queue" > .git/xs-queue/1-x': 'deny',
+        'bash -c "echo the entry is ready > .git/xs-queue/1"': 'deny',
+        "cat > /tmp/r/x <<'EOF'\nnever\nEOF\ngit add -A": 'deny',
     }
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # the XS repo
     bad = [(c, want, decide(c, root)[0]) for c, want in cases.items() if decide(c, root)[0] != want]
