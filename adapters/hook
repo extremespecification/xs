@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""hook: the guard and the lifecycle of XS for the agent tools other than Claude Code: Codex, Cursor, Devin, Antigravity.
+
+  python3 hook codex|cursor|devin|antigravity     run by the tool's hook config, the tool's JSON on stdin
+  python3 hook --selftest
+
+Each tool sends its own JSON and reads its own answer. hook reads the tool's event, asks the rules of
+claude-code/guard (decide for a shell command, writes_queue_file for each file a write or a patch touches) and
+answers in the tool's format. Where the tool has events for subagents (Codex, Cursor), it records the agent's
+life with claude-code/lifecycle's record: agent.started for a spawn whose task names T<n>, agent.finished or
+agent.stopped when it ends. Devin and Antigravity have no subagent events: record with xs agent or xs start --run.
+
+An "ask" of the guard denies where the tool cannot ask the person (Codex, Devin; Cursor on a tool call): the
+reason tells the agent to hand the command to the person. With no objection, Cursor gets {"permission": "allow"}
+and Antigravity {"decision": "allow"}, which hand the call to the tool's own approval and never skip it; Codex
+and Devin get no output. Antigravity's ask is force_ask: a plain ask let a push run unasked in print mode (agy -p),
+force_ask denies it there and asks in a session. A failure inside hook never blocks: it answers as with no objection.
+
+The field names of each tool follow its documentation of December 2026; where a name is not documented (the
+path of a file write in Cursor and Devin), hook reads every field whose name holds "path" or "file".
+"""
+import importlib.machinery, importlib.util, json, os, re, sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+TOOLS = ("codex", "cursor", "devin", "antigravity")
+TASK = re.compile(r"\bT\d+\b")
+PATCH = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$", re.M)
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name, os.path.join(HERE, "claude-code", name))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+GUARD, LIFE = load("guard"), load("lifecycle")
+
+
+def token(v, default):
+    """A value xs agent accepts: one word of [\\w.:@/+-]."""
+    return re.sub(r"[^\w.:@/+-]", "_", str(v)) if v else default
+
+
+def paths_in(i):
+    """The file paths of a tool call's input: every string field whose name holds path or file, and a patch's files."""
+    found = [v for k, v in (i or {}).items() if isinstance(v, str) and re.search(r"path|file", k, re.I)]
+    for k in ("patch", "input", "command", "content"):
+        if isinstance((i or {}).get(k), str):
+            found += [a or b for a, b in PATCH.findall(i[k])]
+    return found
+
+
+def task_in(*texts):
+    for t in texts:
+        m = TASK.search(t if isinstance(t, str) else json.dumps(t or ""))
+        if m:
+            return m.group(0)
+    return None
+
+
+# --- each tool's event, as one of: shell, files, started, ended --------------------------------------------------
+
+def codex(h):
+    name, i, cwd = h.get("hook_event_name"), h.get("tool_input") or {}, h.get("cwd") or "."
+    role = (h.get("agent_type") or "").rsplit(":", 1)[-1]
+    if name == "PreToolUse" and h.get("tool_name") == "Bash":
+        cmd = i.get("command")
+        return {"kind": "shell", "command": " ".join(cmd) if isinstance(cmd, list) else cmd or "", "cwd": cwd, "role": role}
+    if name == "PreToolUse" and h.get("tool_name") == "apply_patch":
+        return {"kind": "files", "paths": paths_in(i), "cwd": cwd}
+    if name == "PreToolUse" and h.get("tool_name") in ("spawn_agent", "Agent"):
+        return {"kind": "started", "task": task_in(i), "role": i.get("agent_type") or "default", "model": i.get("model"), "cwd": cwd}
+    if name == "SubagentStop" and not h.get("stop_hook_active"):
+        tr = h.get("agent_transcript_path") or ""
+        return {"kind": "ended", "task": task_in(LIFE.first_prompt(tr)), "role": h.get("agent_type") or "default", "cwd": cwd,
+                "status": "limit" if LIFE.limited(tr) else "completed"}
+    return {}
+
+
+def cursor(h):
+    name, cwd = h.get("hook_event_name"), h.get("cwd") or (h.get("workspace_roots") or ["."])[0]
+    if name == "beforeShellExecution":
+        return {"kind": "shell", "command": h.get("command") or "", "cwd": cwd, "role": ""}
+    if name == "preToolUse" and h.get("tool_name") in ("Write", "Delete"):
+        return {"kind": "files", "paths": paths_in(h.get("tool_input")), "cwd": cwd}
+    if name == "subagentStart":
+        return {"kind": "started", "task": task_in(h.get("task")), "role": h.get("subagent_type") or "default",
+                "model": h.get("subagent_model"), "cwd": cwd}
+    if name == "subagentStop":
+        return {"kind": "ended", "task": task_in(h.get("task")), "role": h.get("subagent_type") or "default", "cwd": cwd,
+                "status": h.get("status") or "completed"}
+    return {}
+
+
+def devin(h):
+    name, i = h.get("hook_event_name"), h.get("tool_input") or {}
+    cwd = h.get("cwd") or os.environ.get("DEVIN_PROJECT_DIR") or os.getcwd()
+    if name == "PreToolUse" and h.get("tool_name") == "exec":
+        return {"kind": "shell", "command": i.get("command") or i.get("cmd") or "", "cwd": cwd, "role": ""}
+    if name == "PreToolUse" and h.get("tool_name") in ("write", "edit", "apply_patch"):
+        return {"kind": "files", "paths": paths_in(i), "cwd": cwd}
+    return {}
+
+
+def antigravity(h):
+    call = h.get("toolCall") or {}
+    args, cwd = call.get("args") or {}, h.get("cwd") or (h.get("workspacePaths") or ["."])[0]
+    if h.get("hookEventName") == "PreToolUse" and call.get("name") == "run_command":
+        return {"kind": "shell", "command": args.get("CommandLine") or "", "cwd": args.get("Cwd") or cwd, "role": ""}
+    if h.get("hookEventName") == "PreToolUse" and call.get("name") in ("write_file", "edit_file"):
+        return {"kind": "files", "paths": [args.get("Path") or ""], "cwd": cwd}
+    return {}
+
+
+PARSE = {"codex": codex, "cursor": cursor, "devin": devin, "antigravity": antigravity}
+
+
+# --- the guard's rules, the lifecycle's events, the tool's answer -----------------------------------------------
+
+def judge(n):
+    """The guard's decision on a shell command or a file write: (None|'deny'|'ask', why)."""
+    if n.get("kind") == "shell":
+        return GUARD.decide(n["command"], n["cwd"], n.get("role") or "")
+    if n.get("kind") == "files":
+        for p in n["paths"]:
+            if p and GUARD.writes_queue_file({"file_path": os.path.join(n["cwd"], p)}):
+                return "deny", GUARD.QUEUE_WHY
+    return None, None
+
+
+def life(tool, n):
+    """The arguments of xs agent for a subagent's start or end, or None."""
+    if n.get("kind") == "started" and n.get("task"):
+        role = token(n.get("role"), "default")
+        return [n["task"], "started", f"run={role}", f"role={role}", f"tool={tool}", f"model={token(n.get('model'), 'inherit')}"]
+    if n.get("kind") == "ended":
+        where = [n["task"]] if n.get("task") else ["--branch", LIFE.branch(n.get("cwd"))]
+        if not where[-1]:
+            return None
+        role, status = token(n.get("role"), "default"), (n.get("status") or "").lower()
+        reason = {"limit": "limit", "error": "error", "failed": "error", "aborted": "cancelled", "cancelled": "cancelled"}.get(status)
+        return where + (["stopped", f"run={role}", f"reason={reason}"] if reason else ["finished", f"run={role}"])
+    return None
+
+
+def answer(tool, event, decision, why):
+    """What the tool reads on stdout, and the exit code."""
+    reason = f"guard: {why}" if decision else ""
+    if decision == "ask" and (tool in ("codex", "devin") or event == "preToolUse"):
+        decision, reason = "deny", reason + " This tool's hooks cannot ask the person: show them the command and let them run it."
+    if tool == "codex":
+        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+        return (json.dumps(out), 0) if decision else ("", 0)
+    if tool == "devin":  # exit 2 blocks, its stderr is the reason; the JSON says the same for the versions that read it
+        return (json.dumps({"decision": "block", "reason": reason}), 2) if decision else ("", 0)
+    if tool == "cursor":
+        if event in ("beforeShellExecution", "preToolUse", "subagentStart"):  # permission hooks: a missing answer may block
+            out = {"permission": decision or "allow"}
+            if decision:
+                out.update(user_message=reason, agent_message=reason)
+            return json.dumps(out), 0
+        return "{}", 0
+    if tool == "antigravity":  # a plain ask honours "Always Allow" and runs unasked in print mode; force_ask asks, or denies there
+        decision = "force_ask" if decision == "ask" else decision
+        return json.dumps({"decision": decision or "allow", **({"reason": reason} if decision else {})}), 0
+    return "", 0
+
+
+def run(tool, h):
+    event = h.get("hook_event_name") or h.get("hookEventName") or ""
+    try:
+        n = PARSE[tool](h)
+    except Exception:
+        n = {}
+    try:
+        decision, why = judge(n)
+    except Exception:
+        decision, why = None, None
+    return n, answer(tool, event, decision, why)
+
+
+def main():
+    tool = (sys.argv[1:] or [""])[0]
+    if tool not in TOOLS:
+        sys.exit(f"usage: hook {'|'.join(TOOLS)}, the tool's hook JSON on stdin; or hook --selftest")
+    try:
+        h = json.load(sys.stdin)
+    except ValueError:
+        h = {}
+    n, (out, code) = run(tool, h if isinstance(h, dict) else {})
+    try:
+        args = life(tool, n)
+        if args:
+            LIFE.record(args, n.get("cwd") or ".")
+    except Exception:
+        pass  # a hook that records must never stop the session
+    if out:
+        print(out)
+    if code == 2:
+        print(json.loads(out)["reason"], file=sys.stderr)
+    sys.exit(code)
+
+
+def selftest():
+    q = "/r/.git/xs-queue/1-feat"
+    sh = lambda c, t: {"codex": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": c}, "cwd": "/"},
+                    "cursor": {"hook_event_name": "beforeShellExecution", "command": c, "cwd": "/"},
+                    "devin": {"hook_event_name": "PreToolUse", "tool_name": "exec", "tool_input": {"command": c}, "cwd": "/"},
+                    "antigravity": {"hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": c}}, "cwd": "/"}}[t]
+    wr = {"codex": {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "cwd": "/",
+                    "tool_input": {"command": f"*** Begin Patch\n*** Add File: {q}\n+x\n*** End Patch\n"}},
+          "cursor": {"hook_event_name": "preToolUse", "tool_name": "Write", "tool_input": {"file_path": q}, "cwd": "/"},
+          "devin": {"hook_event_name": "PreToolUse", "tool_name": "write", "tool_input": {"path": q}, "cwd": "/"},
+          "antigravity": {"hookEventName": "PreToolUse", "toolCall": {"name": "write_file", "args": {"Path": q}}, "cwd": "/"}}
+    denies = {"codex": lambda o, c: json.loads(o)["hookSpecificOutput"]["permissionDecision"] == "deny" and c == 0,
+              "cursor": lambda o, c: json.loads(o)["permission"] == "deny",
+              "devin": lambda o, c: json.loads(o)["decision"] == "block" and c == 2,
+              "antigravity": lambda o, c: json.loads(o)["decision"] == "deny"}
+    quiet = {"codex": ("", 0), "devin": ("", 0), "cursor": ('{"permission": "allow"}', 0), "antigravity": ('{"decision": "allow"}', 0)}
+    bad = []
+    for t in TOOLS:
+        for what, h in (("a sweeping git add", sh("git add -A", t)), ("a write to the queue", wr[t])):
+            out, code = run(t, h)[1]
+            if not out or not denies[t](out, code):
+                bad.append(f"{t} let {what} through: {out!r} {code}")
+        for what, h in (("a plain command", sh("ls -la", t)), ("a write elsewhere", {**wr[t], **({"tool_input": {"file_path": "/r/src/a.py"}} if t != "antigravity" else {"toolCall": {"name": "write_file", "args": {"Path": "/r/src/a.py"}}})})):
+            if t == "codex" and what == "a write elsewhere":
+                h = {**h, "tool_input": {"command": "*** Begin Patch\n*** Update File: src/a.py\n*** End Patch\n"}}
+            if run(t, h)[1] != quiet[t]:
+                bad.append(f"{t} objected to {what}: {run(t, h)[1]}")
+        out, code = run(t, sh("git push origin feat", t))[1]
+        want = {"cursor": "ask", "antigravity": "force_ask"}.get(t)
+        got = json.loads(out).get("permission") or json.loads(out).get("decision") if out and t in ("cursor", "antigravity") else None
+        if want and got != want:
+            bad.append(f"{t} did not ask before a push: {out}")
+        if not want and not denies[t](out, code):
+            bad.append(f"{t} let a push through, though it cannot ask: {out!r}")
+    if run("cursor", {"hook_event_name": "subagentStart", "task": "x"})[1] != quiet["cursor"]:
+        bad.append("cursor gave a subagentStart no permission")
+    if run("codex", {"hook_event_name": "PreToolUse", "tool_name": "Bash"})[1] != ("", 0) or run("cursor", {})[1] != ("{}", 0):
+        bad.append("a malformed event was not let through")
+    starts = {"cursor": {"hook_event_name": "subagentStart", "task": "Implement T12", "subagent_type": "implementer", "subagent_model": "gpt 5"},
+              "codex": {"hook_event_name": "PreToolUse", "tool_name": "spawn_agent", "tool_input": {"message": "Review T12", "agent_type": "implementer"}}}
+    for t, h in starts.items():
+        got = life(t, run(t, h)[0])
+        if got[:3] != ["T12", "started", "run=implementer"] or f"tool={t}" not in got:
+            bad.append(f"{t} recorded no start of T12: {got}")
+    stop = life("cursor", cursor({"hook_event_name": "subagentStop", "task": "T12", "subagent_type": "reviewer", "status": "error"}))
+    if stop != ["T12", "stopped", "run=reviewer", "reason=error"]:
+        bad.append(f"cursor recorded a failed subagent wrongly: {stop}")
+    if life("cursor", cursor({"hook_event_name": "subagentStop", "task": "T12", "subagent_type": "reviewer", "status": "completed"})) != ["T12", "finished", "run=reviewer"]:
+        bad.append("cursor recorded no finished subagent")
+    if bad:
+        sys.exit("hook selftest failed:\n  " + "\n  ".join(bad))
+    print(f"hook: selftest ok ({len(TOOLS)} tools)")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:] == ["--selftest"] else main()

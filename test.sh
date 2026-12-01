@@ -5,6 +5,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 python3 "$here/adapters/claude-code/guard" --selftest
 python3 "$here/adapters/claude-code/lifecycle" --selftest
+python3 "$here/adapters/hook" --selftest
 python3 "$here/skills/retro/scripts/digest.py" --selftest
 python3 "$here/scripts/flow" --selftest
 xs="$here/scripts/xs"
@@ -554,6 +555,27 @@ python3 -c "import json,sys; p=sys.argv[1]; c=json.load(open(p)); g=[m for m in 
 HOME=$h "$xs" install >/dev/null && grep -q '"Bash|WebFetch|Edit|Write|MultiEdit|NotebookEdit|Agent|Task"' "$h/.claude/settings.json" || fail "xs install overwrote the guard's own matcher instead of adding to it"
 ln -s "$here/skills/distill" "$h/.claude/skills/distill" && ln -s /nowhere "$h/.claude/skills/theirs"
 HOME=$h "$xs" install >/dev/null && [ ! -L "$h/.claude/skills/distill" ] && [ -L "$h/.claude/skills/theirs" ] || fail "xs install did not remove only its own dangling links"
+# the other tools: their skills folders and adapters/hook in each hook file, once, beside the hooks already there
+mkdir -p "$h/.cursor" "$h/.config/devin" "$h/.gemini/config"
+printf '{"version": 1, "hooks": {"stop": [{"command": "theirs"}]}}' > "$h/.cursor/hooks.json"
+printf '{"theme_mode": "dark", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "theirs"}]}]}}' > "$h/.config/devin/config.json" && chmod 600 "$h/.config/devin/config.json"
+HOME=$h "$xs" install >/dev/null && HOME=$h "$xs" install >/dev/null || fail "xs install failed with the other tools"
+[ -f "$h/.gemini/config/skills/lead/SKILL.md" ] && [ -f "$h/.agents/skills/lead/SKILL.md" ] || fail "xs install did not link the skills for Antigravity and the ~/.agents tools"
+python3 - "$h" "$here/adapters/hook" <<'PY' || fail "xs install did not register adapters/hook once in each tool, or lost a hook already there"
+import json, os, sys
+h, hook = sys.argv[1], sys.argv[2]
+cmd = lambda t: f"python3 {hook} {t}"
+c = json.load(open(f"{h}/.codex/hooks.json"))["hooks"]
+assert [g["matcher"] for g in c["PreToolUse"]] == ["Bash|apply_patch|spawn_agent"] and c["SubagentStop"][0]["hooks"][0]["command"] == cmd("codex"), c
+u = json.load(open(f"{h}/.cursor/hooks.json"))
+assert u["version"] == 1 and u["hooks"]["stop"] == [{"command": "theirs"}], u
+assert all([e["command"] for e in u["hooks"][ev]] == [cmd("cursor")] for ev in ("beforeShellExecution", "preToolUse", "subagentStart", "subagentStop")), u
+d = json.load(open(f"{h}/.config/devin/config.json"))
+assert d["theme_mode"] == "dark" and d["hooks"]["Stop"][0]["hooks"][0]["command"] == "theirs" and len(d["hooks"]["PreToolUse"]) == 1, d
+assert oct(os.stat(f"{h}/.config/devin/config.json").st_mode & 0o777) == "0o600"
+a = json.load(open(f"{h}/.gemini/config/hooks.json"))
+assert a["xs-guard"]["PreToolUse"][0]["hooks"][0]["command"] == cmd("antigravity") and len(a) == 1, a
+PY
 git init -q -b main ri && cd ri && git config user.name test && git config user.email test@example.com && echo 'my rules' > AGENTS.md
 HOME=$h "$xs" init >/dev/null || fail "xs init failed"
 [ "$(cat AGENTS.md)" = 'my rules' ] || fail "xs init overwrote an AGENTS.md"

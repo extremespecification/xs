@@ -95,12 +95,16 @@ def main():
         return selftest()
     try:
         h = json.load(sys.stdin)
-        args, cwd = event(h), h.get("cwd") or "."
-        top = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True).stdout.strip()
-        if args and top and os.path.isdir(os.path.join(os.path.dirname(top), ".xs", "ledger")):
-            subprocess.Popen([sys.executable, XS, "agent", *args], cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        record(event(h), h.get("cwd") or ".")
     except Exception:
         pass  # a hook that records must never stop the session
+
+
+def record(args, cwd):
+    """Run xs agent with ARGS in the background, inside an XS repo only. The hooks of the other tools call it too."""
+    top = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True).stdout.strip()
+    if args and top and os.path.isdir(os.path.join(os.path.dirname(top), ".xs", "ledger")):
+        subprocess.Popen([sys.executable, XS, "agent", *args], cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 if __name__ == "__main__":

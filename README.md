@@ -161,7 +161,7 @@ Each level is complete on its own. Move up when its symptom appears, never by ca
 | `skills/` | the sessions you run (`lead`, `advisor`, `retro`, `curator`) and the roles they hand work to (`researcher`, `implementer`, `reviewer`) |
 | `scripts/xs` | the only writer of the ledger |
 | `scripts/land`, `scripts/where`, `scripts/flow`, `scripts/next-id` | landing, what is not on `main`, the numbers, the next free id |
-| `adapters/claude-code/` | role definitions, the `guard` hook and the `lifecycle` hook; another tool's adapter is a folder beside it |
+| `adapters/` | `claude-code/`: role definitions, the `guard` hook and the `lifecycle` hook; `hook`: the same guard and lifecycle for Codex, Cursor, Devin CLI and Antigravity ([adapters/README.md](adapters/README.md)) |
 | `template/` | what `xs init` copies into a repo and its ledger |
 | `test.sh` | end-to-end tests of every script and hook, in temporary repos |
 | `evals/` | an evaluation of the curator skill against a real model; not part of `test.sh` |

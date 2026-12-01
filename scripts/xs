@@ -1840,9 +1840,59 @@ def cmd_migrate(args):
 
 
 
+TOOL_DIRS = [("claude-code", ".claude"), ("codex", ".codex"), ("cursor", ".cursor"), ("devin", ".config/devin"),
+             ("antigravity", ".gemini/config")]
+
+
 def tools(home):
-    """The adapters whose tool is installed in HOME. ponytail: one adapter today; a manifest per adapter when a second one needs files."""
-    return [t for t, d in [("claude-code", ".claude")] if os.path.isdir(os.path.join(home, d))]
+    """The agent tools installed in HOME, by the folder each keeps its settings in."""
+    return [t for t, d in TOOL_DIRS if os.path.isdir(os.path.join(home, d))]
+
+
+# The hooks of adapters/hook for each tool: the file, and each event with its matcher. Codex and Devin read the
+# hooks of Claude Code's shape; Cursor keeps a list of entries per event; Antigravity names each hook.
+HOOKS = {
+    "codex": (".codex/hooks.json", [("PreToolUse", "Bash|apply_patch|spawn_agent"), ("SubagentStop", None)]),
+    "devin": (".config/devin/config.json", [("PreToolUse", "^(exec|write|edit|apply_patch)$")]),
+    "cursor": (".cursor/hooks.json", [("beforeShellExecution", None), ("preToolUse", "Write|Delete"),
+                                      ("subagentStart", None), ("subagentStop", None)]),
+    "antigravity": (".gemini/config/hooks.json", [("PreToolUse", "^(run_command|write_file|edit_file)$")]),
+}
+
+
+def install_hooks(tool, home, hook):
+    """Register adapters/hook in TOOL's hook file under HOME, once per event; keep every other key and hook."""
+    rel_path, events = HOOKS[tool]
+    path, command = os.path.join(home, rel_path), f"python3 {hook} {tool}"
+    conf = json.load(open(path)) if os.path.exists(path) else {}
+    ours = lambda entry: isinstance(entry, dict) and (entry.get("command") == command or any(
+        isinstance(h, dict) and h.get("command") == command for h in entry.get("hooks", [])))
+    if tool == "antigravity":  # {"<name>": {"enabled": true, "<Event>": [{"matcher", "hooks": [...]}]}}
+        if "xs-guard" in conf:
+            return
+        conf["xs-guard"] = {"enabled": True, **{e: [{"matcher": m, "hooks": [{"type": "command", "command": command, "timeout": 10}]}]
+                                                for e, m in events}}
+        added = [e for e, _ in events]
+    else:
+        if tool == "cursor":
+            conf.setdefault("version", 1)
+        hooks, added = conf.setdefault("hooks", {}), []
+        for event, matcher in events:
+            have = hooks.setdefault(event, [])
+            if any(ours(g) for g in have):
+                continue
+            if tool == "cursor":
+                have.append({"command": command, "timeout": 10, **({"matcher": matcher} if matcher else {})})
+            else:
+                have.append({**({"matcher": matcher} if matcher else {}),
+                             "hooks": [{"type": "command", "command": command, "timeout": 10}]})
+            added.append(event)
+    if added:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        json.dump(conf, open(path, "w"), indent=2)  # an existing file keeps its mode: Devin's config is private
+        print(f"hook {tool} on {', '.join(added)} added to {path}")
+        if tool == "codex":
+            print("  codex runs a new hook only once trusted: review it with /hooks in a codex session")
 
 
 def cmd_install(args, here):
@@ -1852,8 +1902,11 @@ def cmd_install(args, here):
     claude = os.path.join(home, ".claude") if "claude-code" in tools(home) else None
     if claude:
         dirs.append(os.path.join(claude, "skills"))
-    if os.path.isdir(os.path.join(home, ".agents")) or os.path.isdir(os.path.join(home, ".codex")):
+    found = tools(home)
+    if os.path.isdir(os.path.join(home, ".agents")) or {"codex", "cursor", "devin"} & set(found):
         dirs.append(os.path.join(home, ".agents", "skills"))  # the tools that read the open standard from ~/.agents
+    if "antigravity" in found:
+        dirs.append(os.path.join(home, ".gemini", "config", "skills"))  # Antigravity's global skills
     if not dirs:
         die("no agent tool found in ~: pass --skills-dir <your tool's skills folder>")
     adapter = os.path.join(xs, "adapters", "claude-code")
@@ -1912,6 +1965,8 @@ def cmd_install(args, here):
             changed = changed or not ours
         if changed:
             json.dump(conf, open(path, "w"), indent=2)
+    for tool in [t for t in found if t in HOOKS]:  # the guard and the lifecycle, translated for each other tool
+        install_hooks(tool, home, os.path.join(xs, "adapters", "hook"))
     if here not in os.environ.get("PATH", "").split(os.pathsep):
         print(f'add the scripts to PATH: export PATH="{here}:$PATH"')
 

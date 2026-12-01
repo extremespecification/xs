@@ -44,7 +44,7 @@ Set by the owner from the project's earlier cycles; empty means none. `xs start`
 
 The headless command of each agent the coordinator launches with `xs start <id> --branch <b> --run <name>`, in the task's worktree, the brief on its input. Model and tool are chosen here.
 
-- Agent implementer: <the headless command of your agent tool, reading the brief on its input, with its model>
+- Agent implementer: <the headless command of your agent tool, reading the brief on its input, with its model: `claude -p --model sonnet`, `codex exec -m <model> -s workspace-write -`, or another from the table in XS's adapters/README.md>
 
 ## Maintaining this file
 

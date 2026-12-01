@@ -136,7 +136,9 @@ The line is the stable contract: a new kind is an addition, a changed one needs 
 
 The reasons of `agent.stopped` are those of the Agent Client Protocol's `stopReason` (`end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`) and three it does not carry: `limit`, `error`, `killed`.
 
-## Hooks of the Claude Code adapter
+## Hooks
+
+### Claude Code
 
 | Hook | On | Does |
 |---|---|---|
@@ -144,3 +146,7 @@ The reasons of `agent.stopped` are those of the Agent Client Protocol's `stopRea
 | `lifecycle` | PreToolUse: Agent, Task; SubagentStop | records `agent.started` for a spawn whose prompt names a task, and `agent.finished`, or `agent.stopped reason=limit` when the agent's transcript ends on a usage limit. |
 
 `xs install` registers both in `~/.claude/settings.json`.
+
+### Codex, Cursor, Devin, Antigravity
+
+`adapters/hook <tool>` translates each tool's hook event for the same `guard` rules and the same `lifecycle` events, and answers in the tool's format. `xs install` registers it in `~/.codex/hooks.json`, `~/.cursor/hooks.json`, `~/.config/devin/config.json` and `~/.gemini/config/hooks.json`, for each tool it finds. Codex and Devin cannot ask the person: there an `ask` of the guard denies, with its reason. Devin and Antigravity have no subagent events, so their agents' lives are recorded by `xs start --run` or `xs agent`. [adapters/README.md](../adapters/README.md) gives, per tool, the events, what each gets and the headless command for `AGENTS.md`.

@@ -16,7 +16,7 @@ echo 'export PATH="$HOME/xs/scripts:$PATH"' >> ~/.zshrc && export PATH="$HOME/xs
 xs install
 ```
 
-`xs install` links the skills into the skills folder of each agent tool it finds in your home, and applies the tool's adapter from `adapters/` when there is one (role definitions, the `guard` hook). For another tool, add `--skills-dir <its skills folder>`. Running it again changes nothing.
+`xs install` links the skills into the skills folder of each agent tool it finds in your home, and registers XS's hooks in it (the `guard`, and the `lifecycle` of subagents where the tool has events for them): Claude Code, Codex, Cursor, Devin CLI and Antigravity. [adapters/README.md](../adapters/README.md) lists what each tool gets. After installing with Codex, open `/hooks` in a Codex session once to trust the hook. For another tool, add `--skills-dir <its skills folder>`. Running it again changes nothing.
 
 Verify the installation:
 
