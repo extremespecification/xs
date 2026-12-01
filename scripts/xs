@@ -49,7 +49,8 @@ HELP = [
         ("xs spec S12 opened [\"request\"]",
          "Open a spec in draft. With a line, append \"drafted by <you>: request\" to its Log."),
         ("xs spec S12 ready|done|dropped",
-         "Set the status of a spec. ready runs the readiness gate; done checks its invariant tests on main."),
+         "Set the status of a spec. ready runs the readiness gate; done closes a ready spec once its invariant tests "
+         "are on main. done and dropped are final."),
         ("xs spec S12 approved|deviated|noted \"line\"",
          "Append a dated line to the spec's Log (logs/S12.md in the ledger) and record the event."),
         ("xs adr 0007 proposed|accepted|retired [\"line\"]",
@@ -80,6 +81,8 @@ HELP_NOTES = [
                "xs commits it with the next event about it. xs refuses an EVENTS.log edited by hand."),
     ("Team", "When main has an upstream, xs pulls the ledger before each command and pushes it after. "
              "A rejected push undoes the commit, pulls and reruns the command."),
+    ("Spec of a task", "A task that cites a spec starts when the spec is ready or done (a fix of what it states). "
+                       "A prototype or a decision starts while its spec is a draft, and holds the spec's gate until settled."),
     ("Chains", "A task with `after: T41` (comma-separated for several) is not ready until each one is done or dropped, "
                "or is doing or closed on the branch it starts on."),
     ("start --run", "Launch the \"Agent <agent>: <command>\" line of AGENTS.md in the worktree, with the brief as input "
@@ -453,9 +456,22 @@ def ready(tid, path, branch=None):
     if status != "todo":
         return f"status is {status or 'missing'}"
     spec = re.search(r"\bS\d+\b", get_line(path, "spec"))
-    if spec and spec_status(spec.group(0)) != "ready":
-        return f"its spec {spec.group(0)} is not ready"
+    if spec:
+        return spec_blocks(spec.group(0), get(path, "type")) or after_open(path, branch)
     return after_open(path, branch)
+
+
+def spec_blocks(sid, typ):
+    """Why the spec a task cites keeps it from starting, or ''.
+    A prototype or a decision serves a spec still in draft: the owner chooses before approving it.
+    A done spec is history: a task that cites it, such as a fix of R1, starts and leaves the spec as it is."""
+    status = spec_status(sid)
+    if status == "ready" or status == "done" or (status == "draft" and typ in ("prototype", "decision")):
+        return ""
+    if status == "dropped":
+        return f"its spec {sid} was dropped: file the task without --spec, or cite the spec that replaces it"
+    return (f"its spec {sid} is a draft: the owner approves it (xs spec {sid} approved \"what\") and xs spec {sid} ready "
+            f"runs the gate; a prototype the owner must see first is filed with --type prototype")
 
 
 def after_open(path, branch=None):
@@ -950,6 +966,14 @@ def cmd_spec(args):
     if sid == "S00" and kind in ("done", "dropped"):
         die("S00 never closes: it holds the invariants of the whole product")
     path = spec_file(sid)
+    now = spec_status(sid)
+    if kind in ("opened", "ready", "dropped", "done") and now in ("done", "dropped") and kind != now:
+        die(f"{sid} is {now}: a {now} spec never reopens. "
+            + (f"A fix of what it states is a task that cites it (xs file --type bug --spec \"{sid} R1\" \"title\"); "
+               f"a change of what it states is a new spec that cites {sid}" if now == "done"
+               else "A new spec takes its place"))
+    if kind == "done" and now == "draft":
+        die(f"{sid} is {now}: only a ready spec closes. Run xs spec {sid} ready first")
     if kind == "ready":
         fails = readiness(sid, path)
         if fails:
@@ -1006,6 +1030,10 @@ def readiness(sid, path):
     for it in [i for name in sec for i in items(name)] + [l for l in text.splitlines() if "[ASSUMPTION]" in l and not l.startswith("- ")]:
         if "[ASSUMPTION]" in it:
             fails.append(f"{label(it)} is an unconfirmed [ASSUMPTION]: ask the owner")
+    for t in tasks():  # the owner chooses among the prototypes before the spec that builds the choice is ready
+        if get_line(t, "spec").split()[:1] == [sid] and get(t, "type") in ("prototype", "decision") \
+                and status_of(ident(t)) not in ("closed", "done", "dropped"):
+            fails.append(f"{get(t, 'type')} {ident(t)} is {status_of(ident(t))}: the owner settles it before the spec is ready")
     for it in items("Open"):
         if not re.search(r"\b(task|spike|question)\b", it, re.I):
             fails.append(f"open item \"{it[2:40]}\" has no route: task, spike or question")

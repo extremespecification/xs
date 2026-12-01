@@ -116,7 +116,7 @@ The reference toolset keeps the ledger on `xs-ledger`, a branch with no history 
 ### Specs
 
 - **Edit the spec, never the task derived from it.** Regenerate or amend the tasks after the edit. Ids `R<n>` and `I<n>` are stable and never reused. (P2; level 1) Evidence: none.
-- **Never reopen a `done` spec.** A later change gets a new spec that cites it; the invariants stay in force through their tests. (P2; level 1) Evidence: none.
+- **Never reopen a `done` spec.** A fix of what it states is a task that cites it (`xs file --type bug --spec "S04 R2"`): it starts, and the spec stays `done` and unedited. A change of what it states gets a new spec that cites it; the invariants stay in force through their tests. `xs spec` refuses to take a `done` or `dropped` spec back to `draft` or `ready`, and closes only a `ready` one. (P2; level 1) Evidence: none; a first team reopened done specs to add fixes to them.
 
 ### Tasks
 
@@ -211,17 +211,17 @@ A spec is `ready` when every condition holds:
 
 1. The outcome and each requirement are verifiable by someone who did not write them.
 2. Each invariant names a test. A missing test is a p1 task placed first in its chain, built by an implementer that does not build the feature.
-3. No `[ASSUMPTION]` remains unconfirmed, and no open item awaits the owner.
+3. No `[ASSUMPTION]` remains unconfirmed, and no open item awaits the owner: no prototype or decision task that cites the spec is still open.
 4. Each decision that two chains could make incompatibly is an accepted ADR.
 5. The owner has approved, recorded with `xs spec <id> approved`: a dated Log line and its event. A repo may waive this condition with `Spec approval: none` in `AGENTS.md`; the default is `owner`.
 
-`xs spec <id> ready` refuses a spec that fails what the text can show, and lists every failure: an empty outcome, a requirement with no id or with a word such as "fast", an invariant with no test named `S<nn> I<n>`, an `[ASSUMPTION]`, an open item with no route, a decision with no accepted ADR, no approval by the spec's owner. Whether the outcome is verifiable by someone else stays a judgment. (P3; level 3) Evidence: none.
+`xs spec <id> ready` refuses a spec that fails what the text can show, and lists every failure: an empty outcome, a requirement with no id or with a word such as "fast", an invariant with no test named `S<nn> I<n>`, an `[ASSUMPTION]`, an open item with no route, an open prototype or decision task that cites the spec, a decision with no accepted ADR, no approval by the spec's owner. Whether the outcome is verifiable by someone else stays a judgment. (P3; level 3) Evidence: none.
 
 Approval of the spec is the principal human decision in XS, at any hour: a spec drafted while the owner is away waits for approval, and the team takes the next approved work. After it, the work proceeds without a person until an irreversible action (§6), a decision the spec did not settle, or the first task of a new pattern.
 
 ### By kind of work
 
-- **New or unclear UI, product or concept**: build a prototype with at most four options, as a task like any other (`xs file --type prototype`). The owner selects one by answering a decision task (`xs ask`, `xs answer`); the spec that builds it cites that task. (P4; level 1) Evidence (E12, E20): long UI specs went stale within hours; a sketch would have caught the error in ten minutes.
+- **New or unclear UI, product or concept**: build a prototype with at most four options, as a task like any other (`xs file --type prototype`). The owner selects one by answering a decision task (`xs ask`, `xs answer`); the spec that builds it cites that task. A prototype or decision task may cite a spec still in `draft` and starts before its approval; the spec is `ready` only once both are settled. Every other task waits for `ready`. (P4; level 1) Evidence (E12, E20): long UI specs went stale within hours; a sketch would have caught the error in ten minutes.
 - **Live UI iteration with the owner** is one task: open it, iterate, close it with screenshots as proof. A new component or pattern updates the design document. (P4; level 1) Evidence: none.
 - **Stateful logic** (sync, money, parsers): start no other task of the chain before its invariant tests have landed. (P4; level 1) Evidence (E21).
 - **Migrations**: build a parity harness against the old code. Keep the old path as default behind a flag until parity holds. (P3; level 1) Evidence: practice observed.

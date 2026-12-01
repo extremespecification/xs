@@ -64,7 +64,7 @@ Run `xs spec <id> ready` when every condition holds. It refuses a spec that fail
 
 1. The outcome and each requirement are verifiable by someone who did not write them.
 2. Each invariant names a test, or a p1 task exists for the missing test.
-3. No `[ASSUMPTION]` remains unconfirmed, and no open item awaits the owner.
+3. No `[ASSUMPTION]` remains unconfirmed, and no open item awaits the owner: no prototype or decision task that cites the spec is still open.
 4. Each decision that two chains could make incompatibly is an ADR accepted with `xs adr <NNNN> accepted`.
 5. The owner has approved, with a Log line written by `xs spec <id> approved "<what was approved>"`.
 
@@ -72,7 +72,9 @@ Run `xs spec <id> ready` when every condition holds. It refuses a spec that fail
 
 Set with `xs spec <id> opened|ready|done|dropped`; a spec with no event is `draft`.
 
-- `draft`: being defined.
+- `draft`: being defined. Only its prototype and decision tasks may start.
 - `ready`: the gate holds; tasks may start.
-- `done`: every task landed and every requirement has its proof; `xs spec <id> done` refuses while `main` lacks an invariant test the spec names.
+- `done`: every task landed and every requirement has its proof; `xs spec <id> done` refuses a spec that is not `ready`, and while `main` lacks an invariant test the spec names. A task that cites a `done` spec, such as a fix of `R2`, starts; the spec stays `done` and is not edited. A change of what it states is a new spec.
 - `dropped`: abandoned; the Log says why.
+
+`done` and `dropped` are final: `xs spec` never takes them back to `draft` or `ready`.

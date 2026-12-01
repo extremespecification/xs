@@ -210,15 +210,29 @@ cp "$here/template/project/specs/S00-product.md" project/specs/
 out=$("$here/scripts/flow" --explain)
 grep -q '^2 lead time, filed to main: .*(over 1 of 1 landed)$' <<<"$out" || fail "flow did not read the lead time from the ledger"
 grep -q '^cycle time, started to main: .*(over 1 of 1 landed' <<<"$out" || fail "flow did not read the cycle time from xs start"
-# a spec closes only when main holds each invariant test it names, in any case, with spaces or underscores
-printf -- '---\nowner: test\n---\n\n## Invariants\n\n- I1: rule. Test: `S02 I1 totals match`.\n' > project/specs/S02-b.md
+# a spec closes only when it is ready and main holds each invariant test it names, in any case, with spaces or underscores
+printf -- '---\nowner: test\n---\n\n## Outcome\n\nb.\n\n## Requirements\n\n- R1: b.\n\n## Invariants\n\n- I1: rule. Test: `S02 I1 totals match`.\n' > project/specs/S02-b.md
 git add project && git commit -q -m "S01 S02 ADR 0009" -- project
+out=$("$xs" spec S02 done 2>&1) && fail "xs spec done closed a draft spec"
+grep -q 'only a ready spec closes' <<<"$out" || fail "xs spec done refused a draft spec for another reason: $out"
+sed -i.bak 's/^priority:/spec: S02 I1\npriority:/' .xs/ledger/tasks/T01-first-task.md && rm .xs/ledger/tasks/T01-first-task.md.bak  # the task that writes the test of I1
+"$xs" spec S02 approved "b" >/dev/null && "$xs" spec S02 ready >/dev/null || fail "S02 did not pass the gate: $("$xs" spec S02 ready 2>&1)"
 out=$("$xs" spec S02 done 2>&1) && fail "xs spec done closed a spec whose invariant test is not on main"
 grep -q 'S02 I1 totals match' <<<"$out" || fail "xs spec done did not name the missing test: $out"
 echo 'def test_s02_i1_totals_match(): pass' > a_test.py && git add a_test.py && git commit -q -m "S02 I1 test"
 "$xs" spec S02 done >/dev/null || fail "xs spec done refused a test named in snake case"
-printf -- '---\nowner: test\n---\n\nNo invariants.\n' > project/specs/S03-c.md && git add project && git commit -q -m S03 -- project
-"$xs" spec S03 done >/dev/null || fail "xs spec done refused a spec that names no test"
+printf -- '---\nowner: test\n---\n\n## Outcome\n\nc.\n\n## Requirements\n\n- R1: c.\n\nNo invariants.\n' > project/specs/S03-c.md && git add project && git commit -q -m S03 -- project
+"$xs" spec S03 approved "c" >/dev/null && "$xs" spec S03 ready >/dev/null && "$xs" spec S03 done >/dev/null || fail "xs spec done refused a spec that names no test"
+# a done spec never reopens; a task that cites it, a fix of what it states, starts and leaves it done
+for k in opened ready dropped; do
+  out=$("$xs" spec S03 $k 2>&1) && fail "xs spec $k reopened a done spec"
+  grep -q 'never reopens' <<<"$out" || fail "xs spec $k refused a done spec for another reason: $out"
+done
+"$xs" status S03 | grep -q '^S03: done' || fail "a refused transition changed a done spec"
+printf -- '---\nowner: test\n---\n\n## Outcome\n\nd.\n' > project/specs/S04-d.md
+"$xs" spec S04 opened >/dev/null && "$xs" spec S04 dropped >/dev/null
+out=$("$xs" spec S04 ready 2>&1) && fail "xs spec ready revived a dropped spec"
+grep -q 'never reopens' <<<"$out" || fail "xs spec ready refused a dropped spec for another reason: $out"
 # a branch that closes no task lands too: one landed event with no task
 (cd .xs/worktrees/t02 && echo notes > notes.txt && git add notes.txt && git commit -q -m "T02 notes" && CHECK=true "$here/scripts/land" --keep >/dev/null) ||
   fail "land failed on a branch that closes no task"
@@ -501,6 +515,27 @@ grep -q ' T02 land.ejected branch=fs2 reason=red by=forge$' $L || fail "xs sync 
 repo prio
 "$xs" file --priority p1 "Slow export" >/dev/null && "$xs" file --type bug --priority p0 "Restore main: the gate is red" >/dev/null || fail "xs file refused a p0"
 "$xs" next | head -n 1 | grep -q '^T02 p0 bug Restore main' || fail "xs next did not put the p0 first"
+
+# the spec a task cites: a prototype or a decision serves a draft spec, and holds its gate until settled;
+# a build task waits for ready; a fix of a done spec starts and leaves the spec done
+repo specgate && mkdir -p project/specs
+printf -- '---\nowner: test\n---\n\n## Outcome\n\nLogin.\n\n## Requirements\n\n- R1: a user logs in.\n\n## Open\n\n- layout: prototype task.\n' > project/specs/S01-login.md
+git add project && git commit -q -m S01 -- project
+"$xs" spec S01 opened "login" >/dev/null
+"$xs" file --type prototype --spec S01 "Prototype the login screen" >/dev/null && "$xs" file --spec "S01 R1" "Build login" >/dev/null
+"$xs" next | grep -q '^T01 ' || fail "xs next hid a prototype of a draft spec"
+"$xs" next | grep -q '^T02 ' && fail "xs next listed a build task of a draft spec"
+out=$("$xs" start T02 --branch t02 2>&1) && fail "xs start took a build task of a draft spec"
+grep -q 'S01 is a draft' <<<"$out" || fail "xs start refused a build task of a draft spec for another reason: $out"
+"$xs" start T01 --branch t01 >/dev/null || fail "xs start refused a prototype of a draft spec: $("$xs" start T01 --branch t01 2>&1)"
+"$xs" spec S01 approved "the outcome and R1" >/dev/null
+out=$("$xs" spec S01 ready 2>&1) && fail "xs spec ready took a spec whose prototype is open"
+grep -q 'prototype T01 is doing' <<<"$out" || fail "xs spec ready refused a spec with an open prototype for another reason: $out"
+"$xs" drop T01 "the owner chose option B" >/dev/null && "$xs" spec S01 ready >/dev/null || fail "xs spec ready refused a spec whose prototype is settled: $("$xs" spec S01 ready 2>&1)"
+"$xs" drop T02 "built elsewhere" >/dev/null && "$xs" spec S01 done >/dev/null || fail "xs spec done refused a ready spec"
+"$xs" file --type bug --spec "S01 R1" "Login fails with an uppercase email" >/dev/null
+"$xs" start T03 --branch t03 >/dev/null || fail "xs start refused a fix of a done spec: $("$xs" start T03 --branch t03 2>&1)"
+"$xs" status S01 | grep -q '^S01: done' || fail "a fix reopened its done spec"
 
 # xs install links the skills, the adapters and the hook once; xs init keeps every file a repo already has, and creates the ledger
 mkdir -p "$t/home/.claude" "$t/home/.codex" && cd "$t" && h="$t/home"

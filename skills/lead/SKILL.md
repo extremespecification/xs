@@ -34,7 +34,7 @@ Produce `project/specs/S<nn>-slug.md` (number from `next-id S`, format in `proje
 5. **Split.** Derive one task per deliverable. Cite `R<n>` and `I<n>` in the `spec` field of each. Group tasks that touch the same files into one chain.
 6. **Check the gate.** Verify the five conditions of the readiness gate. Request the owner's approval and record it with `xs spec <id> approved "<what was approved>"`. Then `xs spec <id> ready`.
 
-For a new or unclear UI or concept, build a prototype with at most four options before step 3, as a task (`xs file --type prototype`). Ask the owner to choose with `xs ask`; the spec cites that decision task. Launch no build until the owner has answered it.
+For a new or unclear UI or concept, build a prototype with at most four options before step 3, as a task (`xs file --type prototype --spec S<nn>`): it starts while the spec is a draft, and the spec is not `ready` until the prototype and its decision are settled. Ask the owner to choose with `xs ask`; the spec cites that decision task. Launch no build until the owner has answered it.
 
 Live UI iteration with the owner is one task, not one task per change. Close it with screenshots at the target width and in both themes; record a new component or pattern in the design document.
 
@@ -72,6 +72,7 @@ Save screenshots the owner pasted to a file and pass the path.
 - When `main` is red, stop the line: open the incident and file the `p0` bug (`PROTOCOL.md` §7), give it to an implementer at once, and deliver nothing else until `main` is green.
 - The integrator removes the worktree and the branch of what landed. Run `xs where` and confirm that no finished work remains unlanded and no ejected branch waits without a task.
 - When the last task of a spec lands, run `xs spec <id> done`.
+- A fix of a `done` spec is a task that cites it (`xs file --type bug --spec "S<nn> R<n>"`); never edit or reopen the spec. A change of what it states is a new spec that cites it.
 
 ## 7. Report
 

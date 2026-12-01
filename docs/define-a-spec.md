@@ -182,4 +182,4 @@ owner: Ada
 
 While the spec is not `done`, edit the spec, then amend or regenerate the tasks that cite the changed ids. Append `R7` to add a requirement. Mark a removed one `R3: dropped on <date>, <reason>`. Never renumber. Record each change as a Log line with `xs spec S04 noted "..."`.
 
-After the spec is `done`, write a new spec. Example: `S09` adds XLSX export, cites S04 in its Outcome, and keeps the S04 invariant tests green.
+After the spec is `done`, a fix of what it states is a task that cites it, such as `xs file --type bug --spec "S04 R2" "..."`: it starts, and S04 stays `done` and unedited. For a change of what it states, write a new spec. Example: `S09` adds XLSX export, cites S04 in its Outcome, and keeps the S04 invariant tests green.
