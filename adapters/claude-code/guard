@@ -213,6 +213,29 @@ def on_main(cwd):
         return False
 
 
+MOVES = re.compile(GIT + r'(?:merge|rebase|cherry-pick|pull)(?![\w-])')
+
+
+def moving_dirs(bare, cwd):
+    """The directories where a merge, rebase, cherry-pick or pull of the command runs: the hook's cwd, moved by
+    each `cd <dir>` before it and by `git -C <dir>`. The branch checked out there is the one that moves."""
+    here, dirs = cwd, []
+    for part in re.split(r'&&|\|\||[;|\n]', bare):
+        words = part.strip().lstrip('({ ').split()
+        if words[:1] == ['cd']:
+            target = os.path.expanduser(words[1]) if len(words) > 1 else os.path.expanduser('~')
+            here = os.path.normpath(os.path.join(here, target))
+        elif MOVES.search(part):
+            i = words.index('git') if 'git' in words else len(words)
+            where = here
+            while i + 1 < len(words) and words[i + 1].startswith('-'):
+                if words[i + 1] == '-C' and i + 2 < len(words):
+                    where = os.path.normpath(os.path.join(where, os.path.expanduser(words[i + 2])))
+                i += 2 if words[i + 1] in ('-C', '-c') else 1
+            dirs.append(where)
+    return dirs or [cwd]
+
+
 PUSH_RISK = r'\b(?:main|master)\b|\s(?:-[a-zA-Z]*f[a-zA-Z]*|--force\S*|--mirror|--all|--tags|--delete|-d)(?=\s|$)'
 
 
@@ -250,7 +273,7 @@ def decide(cmd, cwd='.', role=''):
     for i, (pattern, why) in enumerate(ASK):
         if re.search(pattern, bare) and not (i in (0, 2) and gated(bare, cwd)):
             return 'ask', why
-    if re.search(GIT + r'(?:merge|rebase|cherry-pick|pull)\b', bare) and on_main(cwd):
+    if MOVES.search(bare) and any(on_main(d) for d in moving_dirs(bare, cwd)):
         return 'deny', 'This moves main. main moves only through `land`: deliver the branch with `land` from its worktree.'
     return None, None
 
@@ -339,6 +362,9 @@ def selftest():
     bad = [(c, want, decide(c, root)[0]) for c, want in cases.items() if decide(c, root)[0] != want]
     os.environ['XS_GATE'] = 'autonomous'
     here = subprocess.run(['git', 'branch', '--show-current'], capture_output=True, text=True).stdout.strip()
+    import tempfile  # a repository on a feature branch: a rebase run there does not move main
+    tmp_branch = tempfile.mkdtemp(prefix='xs-guard-')
+    subprocess.run(['git', 'init', '-q', '-b', 'feat', tmp_branch], capture_output=True)
     gate_cases = {
         'git push -u origin feat/login': 'ask' if here in ('main', 'master') else None,
         'git push origin main': 'ask',
@@ -381,6 +407,12 @@ def selftest():
     bad += [(c, want, decide(c[1], root, c[0])[0]) for c, want in role_cases.items() if decide(c[1], root, c[0])[0] != want]
     on_main_cases = {
         'git merge night': 'deny' if here in ('main', 'master') else None,
+        'git merge --ff-only feat': 'deny' if here in ('main', 'master') else None,
+        'git merge-base main feat': None,
+        f'cd {tmp_branch} && git rebase main': None,
+        f'git -C {tmp_branch} rebase main': None,
+        f'cd {tmp_branch} && cd {root} && git merge feat': 'deny' if here in ('main', 'master') else None,
+        f'git -C {tmp_branch} log && git merge feat': 'deny' if here in ('main', 'master') else None,
         'git branch -f main feat': 'deny',
         'git update-ref refs/heads/main abc123': 'deny',
         'git fetch . night:main': 'deny',
