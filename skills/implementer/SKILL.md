@@ -11,6 +11,7 @@ You build one task. The brief names the task, the worktree, the branch, the file
 
 - `AGENTS.md`, the task whole, the spec with its requirements and invariants, its Log (`xs status S<nn>`), the ADRs it cites.
 - The Done sections of the preceding tasks of the chain.
+- On a UI task, where `AGENTS.md` declares a design tool: `DESIGN.md` and the tool's product file.
 
 ## Rules
 
@@ -25,9 +26,18 @@ You build one task. The brief names the task, the worktree, the branch, the file
 - Stop at the end of the task and report. Do not start the next one.
 - A test that also fails on the base branch is not yours: state it, with the evidence.
 
+## When the task changes a UI and a design tool is declared
+
+- Build and refine with the tool. Let it update `DESIGN.md` on your branch; name in point 5 each change to a prescriptive rule, a do or a don't, for the owner.
+- Run the design check of `AGENTS.md` on the rendered pages at each target width before the report, and name its output in point 3. A mechanical finding is yours to fix.
+- Run none of the tool's commands listed under `Asks a person`: nobody answers in a build task. Report the need in point 5.
+- Never record a rule of the look as an invariant.
+
 ## When the task writes invariant tests
 
 Name each test `S<nn> I<n> <rule>`, as the spec does (`s<nn>_i<n>_<rule>` where names cannot hold spaces). Run a mutation check on each: violate the invariant once in the code, confirm that the test fails, restore the code. Record one Log line per test in point 5 of the report, for the lead: `S<nn> I<n> red on a deliberate violation: <what you changed>`. A test that stays green under the violation is not done.
+
+Write each test over every case at once: every screen at each target width, every record. Never one test per element: each new element would need its own, and the loop never closes.
 
 ## When the brief lists findings
 

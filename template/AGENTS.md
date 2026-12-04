@@ -4,7 +4,7 @@ Rules for anyone working in this repo, human or agent. The repo follows Extreme 
 
 ## Stack
 
-<language, runtime, package manager>. `make` lists the commands of a working day. `make check-change` proves a change on its own branch (lint, types, the tests of what it touches); `make check` is the gate a round of changes passes before `main` (every test, every invariant); `make check-release` is what `main` passes before a release (end to end).
+<language, runtime, package manager>. `make` lists the commands of a working day. `make check-change` proves a change on its own branch (lint, types, the tests of what it touches, the design check of the design tool below); `make check` is the gate a round of changes passes before `main` (every test, every invariant); `make check-release` is what `main` passes before a release (end to end).
 
 ## Gate
 
@@ -20,12 +20,13 @@ A change lands when `make check` is green on the integrator's round, rebased on 
 6. **One worktree per parallel agent**, under `.xs/worktrees/<branch>`. Never push, publish or touch `main` unless told.
 7. **Commit only explicit paths**: `git commit -m "<msg>" -- <path>...`. Never `-a`, never `git add -A` or `git add .`, nothing left staged. Formatters run on the files you changed, never on the whole tree.
 8. **Every fix has a test that fails without it.** UI changes are checked in a real browser at the target width before they are reported; say what you could not check.
-9. **Reuse before you add**: design-system components and tokens, existing modules. A new component is a change to `DESIGN.md`.
+9. **Reuse before you add**: design-system components and tokens, existing modules. A new component is a change to `DESIGN.md`; where a design tool is declared below, the tool writes it on the task branch.
 10. **No compatibility before the first release**: formats change in place; no migrations, versions or fallbacks for old data.
 11. **No real personal or customer data in the repo.** Fixtures and evals are invented, and data an agent generates is checked by another agent before it is committed.
 12. **Commits**: author <name and email>; trailers <none | Co-Authored-By ...>; signing <on | off for agents>. Message: <style, e.g. a conventional prefix, a sentence saying the behaviour, the task id>.
 13. **A task's state changes only through `xs`**: `file`, `start` (the coordinator only), `close` (when its Done section holds the proof), `block`, `drop`. State is the ledger's events: read it with `xs status`; never write a `status:` line or edit `EVENTS.log`.
-14. **What you learn is classified before it is written.** Write directly only a preference of your person. Propose a rule, a design rule or knowledge with `xs propose`, with its anchor and evidence; the owner promotes it. A line marked `(L<nn>, stale: ...)` is unverified until its owner confirms it.
+14. **What you learn is classified before it is written.** Write directly only a preference of your person. Propose a rule, a design rule (unless a design tool writes `DESIGN.md`) or knowledge with `xs propose`, with its anchor and evidence; the owner promotes it. A line marked `(L<nn>, stale: ...)` is unverified until its owner confirms it.
+15. **A rule of the look is not an invariant.** It goes to `DESIGN.md`, and the design check enforces it. A UI invariant is a rule whose breach harms the user whatever the taste (overlapping text, keyboard reach, contrast), stated once in `S00` and tested over every screen at once.
 
 ## Scopes
 
@@ -45,6 +46,14 @@ Set by the owner from the project's earlier cycles; empty means none. `xs start`
 The headless command of each agent the coordinator launches with `xs start <id> --branch <b> --run <name>`, in the task's worktree, the brief on its input. Model and tool are chosen here.
 
 - Agent implementer: <the headless command of your agent tool, reading the brief on its input, with its model: `claude -p --model sonnet`, `codex exec -m <model> -s workspace-write -`, or another from the table in XS's adapters/README.md>
+
+## Design tool
+
+The skill or agent that owns the look of the product; empty means none. It writes `DESIGN.md` on the task branch, and its check runs in `make check-change`.
+
+- Design tool: <none | its name, e.g. impeccable>
+- Design check: <the command that checks the rendered pages at each target width and exits non-zero on a mechanical finding only: overflow, clipping, contrast>
+- Asks a person: <its commands that stop for an answer, run only in prototype and live-iteration tasks, e.g. init, critique>
 
 ## Maintaining this file
 

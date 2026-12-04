@@ -19,7 +19,7 @@ Implement <task id and its five words> in <repo>.
 - Done when: <the Done when of the task, and the `R<n>` it serves>. Quality bar: <"like the existing X">.
 - Invariants that must hold: <`I<n>` and the name of each test>.
 - Pointers (verify each): <file>: <what is there, what to change>.
-- Run what you built: <the browser at 1440 and 390 wide, both themes | the built app | a real sample>. Save screenshots to <dir>.
+- Run what you built: <the browser at 1440 and 390 wide, both themes | the built app | a real sample>. Save screenshots to <dir>. <On a UI task with a design tool: run `<the Design check of AGENTS.md>` at each width and name its output.>
 - Commit style: <message style, signing, trailers>.
 - Checks: <typecheck>, <unit tests>, <integration tests of what you touched>.
 - Close: when the Done when holds, write the Done section in <the task file in `.xs/ledger/tasks/`> and run `xs close <task id>`; commit only the work, on the branch. Never change the task's state otherwise.

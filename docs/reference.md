@@ -86,6 +86,9 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `- Merge gate: human` | while the checks do not cover the invariants | the team ([Adopt in a team](adopt-in-a-team.md)) |
 | `- Thresholds: …` | e.g. `lead time p90 under 24 h` | the retrospective |
 | `- Agent NAME: COMMAND` | a headless command reading the brief on its input | `xs start --run NAME` |
+| `- Design tool: NAME` | the skill or agent that owns the look, or none | the lead, the implementer, the reviewer ([Design tools](design-tools.md)) |
+| `- Design check: COMMAND` | checks the rendered pages; non-zero only on a mechanical finding | `make check-change`, the implementer |
+| `- Asks a person: COMMANDS` | the tool's commands that stop for an answer | the lead: prototype and live-iteration tasks only |
 
 ## Environment
 

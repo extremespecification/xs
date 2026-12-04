@@ -10,6 +10,7 @@
 | [Leave it running](leave-it-running.md) (level 3) | hours of work while nobody answers, and a one-page report when the owner returns |
 | [Improve the method](improve-the-method.md) (levels 3–4) | rule proposals decided and the core numbers recorded |
 | [Adopt in a team](adopt-in-a-team.md) (level 4, experimental) | the experimental rules for several people |
+| [Design tools](design-tools.md) (level 1) | a design skill working inside XS tasks, its check in the gate, and taste kept out of the invariants |
 | [Reference](reference.md) | every command, setting, environment variable and event |
 
 ## Worked example

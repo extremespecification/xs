@@ -4,6 +4,11 @@ Every release of XS, newest first. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Method
+
+- Design tools ([guide](docs/design-tools.md)): a repo declares its design tool in `AGENTS.md`; the tool works inside the prototype and build tasks, writes `DESIGN.md` on the task branch, and its check runs in `CHECK_CHANGE` on rendered pages, failing only on mechanical findings. A rule of the look is not an invariant: a UI invariant is a rule whose breach harms the user whatever the taste, stated once in `S00`. A finding about the look is `must-fix` only when the check or `DESIGN.md` records it. The tool's commands that ask a person run only where the owner answers. E42, E43.
+- An invariant test covers every case at once, every screen at each width or every record, never one element at a time.
+
 ### Toolset
 
 - `guard` no longer reads text as a command: the body of a heredoc fed to a command that is not an interpreter (`cat > notes.md <<EOF`), and a quoted message of four words or more with no redirection, pipe, separator or substitution (a commit message, an agent's prompt), no longer deny a write to the integrator's queue or match the rules on `git add -A` and `git push`. A heredoc fed to `python3`, `sh` or `node`, and the program of `-c` or `-e`, stay code. Before, writing a prompt or a document that named the queue's path was denied.

@@ -44,8 +44,9 @@ XS is adopted in four levels. Each level is complete on its own. A project moves
 |---|---|
 | Spec | The one-page document that states a change: its outcome, requirements and invariants. Drafted by an agent from the owner's request, to show what it understood before it builds; approved by the owner. |
 | Requirement | A verifiable statement in a spec, identified as `R<n>`. |
-| Invariant | A rule of the domain that must hold after every change, identified as `I<n>` in its spec and bound to a test whose name starts with `S<nn> I<n>`, in any case, with spaces or underscores. Invariants of the whole product live in `S00`, a spec that never closes. |
+| Invariant | A rule of the domain that must hold after every change, identified as `I<n>` in its spec and bound to a test whose name starts with `S<nn> I<n>`, in any case, with spaces or underscores. Invariants of the whole product live in `S00`, a spec that never closes. A rule of the look is not an invariant: it lives in `DESIGN.md`, and the design check enforces it (§4). |
 | Decision | A choice that constrains code, recorded as an ADR. |
+| Design tool | The skill or agent a repo declares in `AGENTS.md` to own the look of its product. It writes `DESIGN.md`; its design check verifies rendered pages against it and exits non-zero on a mechanical finding. |
 | Task | One deliverable, derived from a spec or filed directly. |
 | Chain | An ordered sequence of tasks that touch the same files. Chains run in parallel; tasks in a chain run in order. |
 | Ledger | The durable record of the state and of every transition, readable by agents as text. The reference toolset keeps it as files in git. |
@@ -141,9 +142,10 @@ The reference toolset keeps the ledger on `xs-ledger`, a branch with no history 
 ### Rules of the repo
 
 - **Keep `AGENTS.md` to numbered rules, one copy each.** Knowledge belongs in the project documents (`ARCHITECTURE.md`, `DESIGN.md`, `CONTEXT.md`, created when first needed) or in an ADR. (P2; level 1) Evidence (E17): a rules file of hundreds of lines; two copies of one invariant diverged.
+- **Let the design tool write `DESIGN.md` where the repo declares one.** It updates the file on the task branch, and the file reaches `main` with the code, through review and `land`. Tokens and components follow the build; a change to a prescriptive rule, a do or a don't, is a question to the owner in review. Anchor no entry of memory to `DESIGN.md`: every landing of UI would mark it stale. (P2; level 1) Evidence: none.
 - **State each rule with an observable trigger.** (P6; level 4) Evidence: none.
 - **Keep a rule that works. Remove a rule that a check now enforces.** An audit never lengthens the file. (P6; level 4) Evidence: none.
-- **Classify what you learn before writing it.** Write directly only a preference of your person. Propose every other kind to its destination with `xs propose`, with its anchor and its evidence: a rule to `AGENTS.md`, a design rule to `DESIGN.md`, knowledge to `CONTEXT.md`. A decision is a question (`xs ask`), an idea goes to `IDEAS.md`, status goes to a task. (P2, P6; level 4) Evidence (E18): memory files listing open tasks were wrong within a day; (E38): a week of an agent's memory held no preference of the person alone.
+- **Classify what you learn before writing it.** Write directly only a preference of your person. Propose every other kind to its destination with `xs propose`, with its anchor and its evidence: a rule to `AGENTS.md`, a design rule to `DESIGN.md` (through the design tool where the repo declares one), knowledge to `CONTEXT.md`. A decision is a question (`xs ask`), an idea goes to `IDEAS.md`, status goes to a task. (P2, P6; level 4) Evidence (E18): memory files listing open tasks were wrong within a day; (E38): a week of an agent's memory held no preference of the person alone.
 - **Promote an entry only on the word of the owner of its destination** (`xs promote`). The advisor presents the queue (`xs queue`) with the questions. (P1, P2; level 4) Evidence: none.
 - **Treat an entry marked stale as unverified.** `land` marks an entry stale when the change touches its anchor; its owner confirms it with `xs promote` or removes it with `xs retire`. The curator records how to resolve each (`xs recommend`, or `xs propose --replaces`, whose promotion retires the stale entry), and `xs queue` shows it. (P3; level 4) Evidence (E18); none for the curator.
 - **Load rules and preferences whole, by scope, at the start of a session**: the organization, the team that owns the project, the project, the person. A narrower scope overrides a wider one only where the wider rule says so. (P2; level 4) Evidence: none.
@@ -221,8 +223,9 @@ Approval of the spec is the principal human decision in XS, at any hour: a spec 
 
 ### By kind of work
 
-- **New or unclear UI, product or concept**: build a prototype with at most four options, as a task like any other (`xs file --type prototype`). The owner selects one by answering a decision task (`xs ask`, `xs answer`); the spec that builds it cites that task. A prototype or decision task may cite a spec still in `draft` and starts before its approval; the spec is `ready` only once both are settled. Every other task waits for `ready`. (P4; level 1) Evidence (E12, E20): long UI specs went stale within hours; a sketch would have caught the error in ten minutes.
+- **New or unclear UI, product or concept**: build a prototype with at most four options, as a task like any other (`xs file --type prototype`). The owner selects one by answering a decision task (`xs ask`, `xs answer`); the spec that builds it cites that task. A prototype or decision task may cite a spec still in `draft` and starts before its approval; the spec is `ready` only once both are settled. Every other task waits for `ready`. Where the repo declares a design tool, the tool builds the options and runs its critique in this task, while the owner is present: a critique asks questions. (P4; level 1) Evidence (E12, E20): long UI specs went stale within hours; a sketch would have caught the error in ten minutes.
 - **Live UI iteration with the owner** is one task: open it, iterate, close it with screenshots as proof. A new component or pattern updates the design document. (P4; level 1) Evidence: none.
+- **Rules of a UI**: record an invariant only for a rule whose breach harms the user whatever the taste, and that a test can show: text that overlaps other text or overflows its box, a control out of keyboard reach, contrast below WCAG AA, typed input lost, a destructive action without confirmation. State a rule that holds for every screen once, in `S00`. Every other rule of the look (spacing, colour, type, hierarchy, copy, the choice of a pattern) goes to `DESIGN.md`, and the design check enforces it. (P4; level 1) Evidence (E42): rules of a design tool recorded as invariants made taste a must-fix, and review reopened round after round; the prose that kept layout out of specs and ADRs did not prevent it.
 - **Stateful logic** (sync, money, parsers): start no other task of the chain before its invariant tests have landed. (P4; level 1) Evidence (E21).
 - **Migrations**: build a parity harness against the old code. Keep the old path as default behind a flag until parity holds. (P3; level 1) Evidence: practice observed.
 - **Features that cross services**: the agent writes the flow as it understands it; the owner corrects it. (P4; level 1) Evidence (E22): a multi-day build failed on a call chain the owner knew.
@@ -244,15 +247,18 @@ Approval of the spec is the principal human decision in XS, at any hour: a spec 
 - **Ship with every fix a test that fails without it.** Revert the fix once to confirm. (P3; level 1) Evidence (E29).
 - **Run what was built**: the browser at the target width and in both themes, the built app, a real sample. State in every report what was not verified. (P3; level 1) Evidence (E28): "I did not open a browser" was among the commonest lines in reports.
 - **Run a mutation check on each new invariant test**: violate the invariant once in the workspace, confirm that the test fails, restore the code, and record one Log line in the spec (`xs spec <id> noted`). A test that survives the violation does not protect the invariant. (P3; level 1) Evidence: none; the same proof as reverting a fix once.
+- **Test an invariant over every case at once**: every screen at each target width, every record, every input of its domain. A test per element never converges: each new element needs a new test, and each fix exposes another case. An intended exception carries an explicit mark that stays visible in the diff. (P3; level 1) Evidence (E43): an invariant of overlapping text, tested element by element, kept its review loop open.
 - **Close a spec only when each invariant test it names exists on `main`.** `xs spec <id> done` refuses otherwise. (P3; level 1) Evidence: none.
 - **Rerun the checks of the change in the lead session before delivering it.** (P3; level 2) Evidence (E29).
 - **Take numbers from code, never from a model's summary.** (P3; level 1) Evidence: none.
 - **Reuse the design system.** A new component is a change to the design document. (P2; level 1) Evidence: none.
+- **Run the design check in `CHECK_CHANGE`** where the repo declares a design tool: on the rendered pages, at each target width, failing only on mechanical findings such as overflow, clipping and contrast. A finding of taste never fails a check. The implementer runs it before the report and names its output there. (P3, P6; level 1) Evidence (E43): a design detector found text overflowing its box on the rendered page and missed it on the source file; it missed two boxes that overlap without overflowing, which the invariant test covers.
 
 ### Review
 
 - **Review every change with an agent that did not write it**, on a stronger model, read-only. (P3; level 1) Evidence (E29): reviews found must-fix bugs the tests had missed.
 - **Triage each finding before fixing.** Reproduce it; rate it `must-fix`, `should-fix` or `nit`; route it: patch, defer to a task, or ask the owner. Dismiss a finding only with a written reason. (P3; level 1) Evidence: none.
+- **Rate a finding about the look by what records it.** A failure of the design check, or a deviation from `DESIGN.md`, is `must-fix`. An opinion that `DESIGN.md` does not record is a `nit` or a question to the owner, never `must-fix`. A change to a prescriptive rule of `DESIGN.md` is a question to the owner. (P1, P4; level 1) Evidence (E42).
 - **Stop after five review rounds on one change.** A fifth round with must-fix findings indicates a defect in the spec: return to Definition. When the owner is not there to answer, block the rest of the chain and continue with another chain. From level 3 the lead records each round with `xs review <task>` and its verdict with `xs reviewed <task> approve|changes --must-fix <n>`: `xs` counts the rounds, so the fifth is read from the ledger, not remembered. (P4; level 1) Evidence (E21) shows the loops; the limit was three, from BMAD, and is not measured: the owner raised it to five on 28 November 2026, after three rounds left reviewable changes blocked with one must-fix each.
 
 ### Gate
@@ -261,7 +267,7 @@ The gate is autonomous: no person approves the merge, because the approval took 
 
 | Check | Guarantees | Runs |
 |---|---|---|
-| `CHECK_CHANGE` | the change stands on its own: lint, types, the tests of what it touches | on the branch as it is, at delivery |
+| `CHECK_CHANGE` | the change stands on its own: lint, types, the tests of what it touches, the design check where a design tool is declared | on the branch as it is, at delivery |
 | `CHECK_GATE` (default `make check`; `CHECK` is its old name) | `main` stays whole: every test, every invariant test | once per round of the integrator, before `main` moves |
 | `CHECK_RELEASE` | the whole system behaves as promised to its users: end to end, migrations on sample data | on `main`, before a release; never by the integrator |
 

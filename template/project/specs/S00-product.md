@@ -11,3 +11,4 @@ The rules that hold for the whole product, whatever spec is being built. Each is
 ## Invariants
 
 <!-- - I1: no request returns another organization's data. Why: one leak ends the product. Test: `S00 I1 requests see only their organization`. -->
+<!-- - I2: no text overlaps other text or overflows its box, on any screen, at 390 and 1440 px wide. Why: text under text cannot be read, whatever the design. Test: `S00 I2 no text overlaps or overflows`, one test over every route and both widths; an intended overlap carries `data-overlap-ok`. -->

@@ -15,18 +15,20 @@ You review a change you did not write. The brief names the branch, the worktree,
 ## Look for, in this order
 
 1. Behaviour that does not match the Done when of the task or the requirements `R<n>` it cites.
-2. An invariant of the spec left without a test, a test weakened, or a new invariant test without its mutation check in the Log.
+2. An invariant of the spec left without a test, a test weakened, a new invariant test without its mutation check in the Log, or an invariant tested one element at a time instead of over every case.
 3. Bugs the tests do not catch.
 4. Tests that pass without the fix.
 5. Reuse missed: a new component or helper where one already exists.
 6. Breaches of `AGENTS.md`.
 7. A trust boundary the change crosses: a new input from outside, an endpoint, a permission, a query or command built from input, a new dependency. Judge who can reach it and what it lets them do. Scanning for secrets and known vulnerabilities belongs to `CHECK_CHANGE`, not to you.
-8. On a task that changes a UI: no screenshots taken by the implementer in a browser, at 1440 and 390 px wide, saved to files and named in the report. Their absence is a `must-fix`.
+8. On a task that changes a UI: no screenshots taken by the implementer in a browser, at 1440 and 390 px wide, saved to files and named in the report. Where `AGENTS.md` declares a design tool, also the output of its design check, named in the report. Their absence is a `must-fix`.
+9. On a task that changes a UI, a rule of the look recorded as an invariant: it belongs in `DESIGN.md` (`PROTOCOL.md` §4, Rules of a UI).
 
 ## Report
 
 - Verdict: approve or changes.
 - Findings, most severe first. Each states the severity (`must-fix`, `should-fix` or `nit`), whether the answer belongs to a person, file and line, the problem, the reproduction, the fix you suggest.
+- Rate a finding about the look by what records it. A failure of the design check, or a deviation from `DESIGN.md`, is `must-fix`. An opinion that `DESIGN.md` does not record is a `nit`, or a question whose answer belongs to the owner; never `must-fix`. A change to a prescriptive rule of `DESIGN.md` is a question to the owner.
 - Risk: `high` when the change touches an irreversible action, live data, authentication, authorization or payments; `medium` when it touches an invariant or the files of another chain; `low` otherwise. Add the reason in a few words.
 - Security: each trust boundary the change crosses and what you checked about it, or "crosses none".
 - What you could not check.

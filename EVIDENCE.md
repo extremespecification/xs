@@ -49,6 +49,8 @@ Limit: no rule for teams or organizations has been measured yet. Observations fr
 | E39 | In one product, over five days, the owner asked for the state of the work 13 times in so many words and about 28 times counting indirect questions; eight agents stopped by a usage limit appeared in no status, and the promised resume after the reset was never scheduled. |
 | E40 | In the same product, a long-lived night branch was merged into `main` by hand: two days of work left no `landed` event, and seven repair commits followed for checks the gate already ran. |
 | E41 | In the same product, the owner moved a session to another account twice when its credits ran out: one session went on in two accounts, the request in progress was lost, and the next session rebuilt the state from the chat. |
+| E42 | In one project built with XS, the owner told the agents to use a design skill for every UI and UX change. The agents recorded the skill's rules as invariants of the spec: each needed a test and a mutation check and was a must-fix in review, and changes went through review round after round on matters of taste. The rules that already kept layout out of specs and ADRs, in prose, did not prevent it. |
+| E43 | In the same project, text that did not wrap and fell on other text was a real defect: unreadable whatever the taste. The agents tested it element by element and the review loop never closed. In a reproduction, the skill's design detector found text overflowing its box on the rendered page at 1280 and 390 px wide, missed it when it scanned the source file, and missed two boxes that overlap without either overflowing. |
 
 ## Time sinks by section
 
@@ -61,6 +63,7 @@ Limit: no rule for teams or organizations has been measured yet. Observations fr
 | UI exchanges on screens the agent never opened | 6 |
 | A whole team building before the idea was agreed | 4 |
 | Review loops on stateful code without invariants | 4 |
+| Review loops on matters of taste recorded as invariants | 4, 6 |
 | The same correction repeated across sessions | 10 |
 | Task numbers colliding between branches; work nobody could confirm as built | 3 |
 | A person as the bridge to data agents could not read | 2 |
