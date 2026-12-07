@@ -489,6 +489,16 @@ git worktree add -q .xs/worktrees/u1 -b u1 && (cd .xs/worktrees/u1 && echo a > u
 [ "$(git log -1 --format=%s main)" = u1 ] && ! grep -q 'branch=u1' .xs/ledger/EVENTS.log || fail "the failed ledger write is not as expected"
 "$xs" file "Next" >/dev/null && grep -q ' - landed on=main .*branch=u1 by=land$' .xs/ledger/EVENTS.log || fail "the next command did not write the integrator's events"
 
+# a branch named with a slash (task/x, feat/x): the outcome is recorded and read back, landed or ejected
+git worktree add -q .xs/worktrees/sl1 -b task/green && (cd .xs/worktrees/sl1 && echo a > sl1.txt && git add sl1.txt && git commit -q -m sl1 &&
+  CHECK_GATE=true "$here/scripts/land" >/dev/null 2>&1) || fail "land failed for a branch named with a slash"
+[ -f sl1.txt ] || fail "a branch named with a slash did not land"
+git worktree add -q .xs/worktrees/sl2 -b task/red && (cd .xs/worktrees/sl2 && echo a > slred.txt && git add slred.txt && git commit -q -m sl2)
+out=$(cd .xs/worktrees/sl2 && CHECK_GATE='! test -f slred.txt' "$here/scripts/land" 2>&1) && fail "a red branch named with a slash landed"
+grep -q '^ejected red' <<<"$out" && ! grep -q Traceback <<<"$out" || fail "land did not print the ejection of a branch named with a slash: $out"
+[ ! -f slred.txt ] || fail "a red branch named with a slash reached main"
+ls "$common"/*-queue/done | grep -q '^task%2Fred$' || fail "the outcome of a branch named with a slash is not in the done folder"
+
 "$xs" file --type prototype "Three layouts of the board" | grep -q -- '-three-layouts-of-the-board.md$' || fail "xs file refused a prototype"
 
 # xs sync: with a forge's merge train the forge moves main; a closed task whose branch it merged becomes landed

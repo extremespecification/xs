@@ -1537,6 +1537,11 @@ def cmd_integrate(args):
     done, logs = os.path.join(qdir, "done"), os.path.join(qdir, "logs")
     os.makedirs(done, exist_ok=True)
     os.makedirs(logs, exist_ok=True)
+
+    def done_file(branch):
+        """The outcome file of a branch: its name percent-encoded, so a / (feat/x) makes no folder and two branches never share a file."""
+        from urllib.parse import quote
+        return os.path.join(done, quote(branch, safe=""))
     main = os.environ.get("MAIN", "main")
     gate = os.environ.get("CHECK_GATE") or os.environ.get("CHECK") or "make check"
     main_wt = re.match(r"worktree (.+)", git("worktree", "list", "--porcelain")).group(1)
@@ -1582,7 +1587,7 @@ def cmd_integrate(args):
         return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True)
 
     def outcome(e, text):
-        open(os.path.join(done, e["branch"]), "w").write(text)
+        open(done_file(e["branch"]), "w").write(text)
         os.remove(e["file"])
 
     def tasks_closed(branch):
@@ -1670,7 +1675,7 @@ def cmd_integrate(args):
         branch, wt, keep = args[i + 1:i + 4]
         tip = git("rev-parse", "--verify", (args[args.index("--tip") + 1] if "--tip" in args else f"refs/heads/{branch}") + "^{commit}")
         open(os.path.join(qdir, f"{time_ns()}-{branch.replace('/', '_')}"), "w").write(f"{branch}\n{wt}\n{keep}\n{tip}\n")
-        result = os.path.join(done, branch)
+        result = done_file(branch)
         if os.path.exists(result):
             os.remove(result)
         if "--queue" in args:
