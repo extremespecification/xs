@@ -317,6 +317,17 @@ grep -q ' ADR-0001 adr.built status=accepted built=yes_(T05) by=test$' $L || fai
 "$xs" status ADR-0001 | grep -q '^ADR-0001: accepted, built yes_(T05), amended ADR_0002_(y)' || fail "xs status did not show the ADR's state"
 "$xs" adr 0099 accepted >/dev/null 2>&1 && fail "xs adr took an unknown ADR"
 "$xs" adr 0001 built "maybe" >/dev/null 2>&1 && fail "xs adr took a Built: outside no|partly|yes"
+# xs adr list: the state from the ledger, else from the file's head in a repo that never migrated; overview waits on a proposed one
+printf '# ADR 0003: we do z\n\nProposed on 12 December 2026 by the advisor. **Not accepted.**\n\n## Decision\n\nZ.\n' > project/adr/0003-we-do-z.md
+out=$("$xs" adr list) && grep -q '^ADR-0001 accepted [0-9-]* We do x (built yes_(T05)) (amended ADR_0002_(y))$' <<<"$out" \
+  && grep -q '^ADR-0003 proposed 2026-12-12 we do z$' <<<"$out" || fail "xs adr list: $out"
+[ "$("$xs" adr list proposed)" = "ADR-0003 proposed 2026-12-12 we do z" ] || fail "xs adr list proposed: $("$xs" adr list proposed)"
+"$xs" status ADR-0003 | grep -q '^ADR-0003: proposed$' || fail "xs status did not read the ADR's head"
+"$xs" status | grep -q '^ADR-0003 proposed$' || fail "xs status listed the ADR with no events"
+"$xs" overview --json | python3 -c 'import json,sys; o=json.load(sys.stdin); assert [a["id"] for a in o["owner"]["adrs"]] == ["ADR-0003"] and o["adrs"]["counts"]["proposed"] == 1, o["owner"]' \
+  || fail "xs overview left out a proposed ADR"
+"$xs" adr list nosuch >/dev/null 2>&1 && fail "xs adr list took an unknown status"
+rm project/adr/0003-we-do-z.md
 # releases, rollbacks and incidents are events only; flow reads the time to restore
 "$xs" release v1 --commit abc123 >/dev/null && grep -q ' v1 released commit=abc123 by=test$' $L || fail "xs release wrote no event"
 "$xs" rollback v1 "bad deploy" >/dev/null && grep -q ' v1 rolled-back reason=bad_deploy by=test$' $L || fail "xs rollback wrote no event"

@@ -42,6 +42,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `xs spec S12 opened ["request"]` | a spec in draft; with a line, `drafted by <you>: request` in its Log. |
 | `xs spec S12 ready\|done\|dropped` | a spec's status; `ready` runs the readiness gate, `done` closes only a `ready` spec and checks its invariant tests on `main`; a `done` or `dropped` spec never reopens. |
 | `xs spec S12 approved\|deviated\|noted "line"` | a dated line in the spec's Log, with its event. |
+| `xs adr list [proposed\|accepted\|…]` | the ADRs with status, date and title; the state from the ledger, else from the file's head in a repo that never migrated. |
 | `xs adr 0007 proposed\|accepted\|retired ["line"]`, `xs adr 0007 built "…"`, `xs adr 0007 amended "…"` | an ADR's status, as events; the file is never edited. |
 | `xs release NAME [--commit SHA]`, `xs rollback NAME "reason"` | a release and its rollback. |
 | `xs incident open SLUG "line" [--sev 1\|2\|3\|4]`, `xs incident resolve SLUG` | an incident and its severity (default 2; the scale is in [PROTOCOL §7](../PROTOCOL.md#7-landing)), for the time to restore. |

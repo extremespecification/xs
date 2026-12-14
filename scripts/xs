@@ -56,6 +56,7 @@ HELP = [
          "are on main. done and dropped are final."),
         ("xs spec S12 approved|deviated|noted \"line\"",
          "Append a dated line to the spec's Log (logs/S12.md in the ledger) and record the event."),
+        ("xs adr list [proposed|accepted|...]", "List the ADRs with status, date and title; their state from the ledger, else from the file's head."),
         ("xs adr 0007 proposed|accepted|retired [\"line\"]",
          "Record the status of an ADR as an event. The ADR file is never edited."),
         ("xs adr 0007 built \"yes (T12)\"", "Record whether the ADR is built."),
@@ -1065,8 +1066,82 @@ def readiness(sid, path):
     return fails
 
 
+ADR_HEAD = re.compile(r"^(?:\*\*)?(?:status\**:\**\s*)?(proposed|accepted|retired|rejected|superseded|deprecated)\b", re.I)
+ADR_DATE = re.compile(r"\b(\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}"
+                      r"|\d{4}-\d{2}-\d{2})\b")
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+ADR_ORDER = ("proposed", "accepted", "superseded", "rejected", "retired", "deprecated", "")
+
+
+def adr_head(path):
+    """The status an ADR's own file states above its first section (Accepted on 6 December 2026, Status: Proposed):
+    the state of a repo that never ran xs migrate. The ledger's events win over it."""
+    try:
+        with open(path, errors="replace") as fh:
+            lines = fh.read(4000).split("\n")
+    except OSError:
+        return {}
+    out = {}
+    for l in lines[1:]:
+        if l.startswith("## "):
+            break
+        m = ADR_HEAD.match(l.strip())
+        if m and "status" not in out:
+            out["status"] = m.group(1).lower()
+            d = ADR_DATE.search(l)
+            if d:
+                try:
+                    day, month, year = (None, None, None) if "-" in d.group(1) else d.group(1).split()
+                    out["date"] = d.group(1) if "-" in d.group(1) else f"{year}-{MONTHS.index(month) + 1:02d}-{int(day):02d}"
+                except ValueError:
+                    pass
+        elif l.startswith(("Built:", "Amended by:")) and not out.get(l.split(":")[0].split()[0].lower()):
+            out[l.split(":")[0].split()[0].lower()] = words(l.split(":", 1)[1])
+    return out
+
+
+def all_adrs():
+    """Every ADR in project/adr with its status, date, built and amended: from the ledger, else from the file's head."""
+    out = []
+    for f in sorted(glob.glob("project/adr/[0-9][0-9][0-9][0-9]-*.md")):
+        sid, d, h = f"ADR-{ident(f)}", state().get(f"ADR-{ident(f)}", {}), adr_head(f)
+        title = re.sub(r"^(?:ADR[ -]?)?\d{4}[.:]?\s+", "", doc_title(f))
+        out.append(dict(id=sid, file=f, title=title, status=d.get("status") or h.get("status", ""),
+                        date=(d.get("last", {}).get("at", "")[:10] if d.get("status") else h.get("date", "")),
+                        built=d.get("built") or h.get("built", ""), amended=d.get("amended") or h.get("amended", ""),
+                        source="ledger" if d.get("status") else "file" if h.get("status") else ""))
+    return out
+
+
+def adr_counts(adrs):
+    c = {}
+    for a in adrs:
+        c[a["status"]] = c.get(a["status"], 0) + 1
+    return ", ".join(f"{c[k]} {k or 'with no status'}" for k in ADR_ORDER if c.get(k))
+
+
+def cmd_adr_list(args):
+    want = [a.lower() for a in args]
+    bad = [w for w in want if w not in ADR_ORDER or not w]
+    if bad:
+        die(f"usage: xs adr list [{'|'.join(k for k in ADR_ORDER if k)}]")
+    adrs = all_adrs()
+    shown = [a for a in adrs if not want or a["status"] in want]
+    if not tty():
+        for a in shown:
+            print(f"{a['id']} {a['status'] or 'none'} {a['date'] or '-'} {a['title']}"
+                  + "".join(f" ({k} {a[k]})" for k in ("built", "amended") if a[k]))
+        return
+    heading("ADRs", f"{len(adrs)}: {adr_counts(adrs)}" + (f" · showing {len(shown)} {', '.join(want)}" if want else ""), True)
+    table([[(a["id"], "bold"), (a["status"] or "none", STATUS_STYLE.get(a["status"], "dim")), (a["date"], "dim"),
+            a["title"] + (paint("  (" + ", ".join(f"{k} {a[k]}" for k in ("built", "amended") if a[k]) + ")", "dim")
+                          if a["built"] or a["amended"] else "")] for a in shown]) if shown else print(paint("  none", "dim"))
+
+
 def cmd_adr(args):
     """An ADR's file is its decision, never edited; its status, Built and Amended by are events."""
+    if args[:1] == ["list"]:
+        return cmd_adr_list(args[1:])
     kinds = ("proposed", "accepted", "amended", "built", "retired")
     if len(args) not in (2, 3) or args[1] not in kinds or (args[1] in ("amended", "built") and len(args) == 2) \
             or (args[1] == "built" and not re.match(r"(no|partly|yes)\b", args[2])):
@@ -1169,6 +1244,8 @@ def cmd_status(args):
             glob.glob(f"project/specs/{i}-*.md") + glob.glob(f"project/adr/{i.replace('ADR-', '')}-*.md" if i.startswith("ADR-") else "")
         d = st.get(i, {})
         # no backslash inside an f-string expression: python < 3.12 (macOS /usr/bin/python3 is 3.9) rejects it
+        if not d.get("status") and i.startswith("ADR-") and files:
+            d = dict(adr_head(files[0]), src="file")
         status = d.get("status") or (spec_status(i) if re.match(r"S\d+$", i) else "no events")
         if tty():
             log = lpath("logs", f"{i}.md")
@@ -1204,7 +1281,7 @@ def cmd_status(args):
     for f in sorted(glob.glob("project/specs/S*-*.md")):
         print(f"{ident(f)} {spec_status(ident(f))}")
     for f in sorted(glob.glob("project/adr/[0-9][0-9][0-9][0-9]-*.md")):
-        d = st.get(f"ADR-{ident(f)}", {})
+        d = st.get(f"ADR-{ident(f)}", {}) or adr_head(f)
         print(f"ADR-{ident(f)} {d.get('status', 'no events')}" + "".join(f", {k} {d[k]}" for k in ("built", "amended") if d.get(k)))
     for p in entries("proposed") + entries("stale"):
         print(f"{ident(p)} {status_of(ident(p))} {get(p, 'kind')} to {get(p, 'to')}")
@@ -1340,6 +1417,11 @@ def overview_data(hours=24):
     questions = [dict(id=t["id"], title=t["title"], created=t["created"]) for t in ts.values()
                  if t["type"] == "decision" and t["status"] in ("todo", "open", "doing", "blocked")]
     memory = [dict(id=ident(p), status=status_of(ident(p)), kind=get(p, "kind"), to=get(p, "to")) for p in entries("proposed") + entries("stale")]
+    adrs = all_adrs()
+    adr_c = {}
+    for a in adrs:
+        adr_c[a["status"] or "none"] = adr_c.get(a["status"] or "none", 0) + 1
+    proposed = [dict(id=a["id"], title=a["title"], date=a["date"]) for a in adrs if a["status"] == "proposed"][::-1]
     doing, limit = wip()
     return dict(repo=os.path.basename(os.getcwd()), at=nowt.strftime("%Y-%m-%dT%H:%M:%SZ"), hours=hours,
                 main=dict(branch=main, head=head[0], subject=head[1], at=head[2]),
@@ -1349,7 +1431,8 @@ def overview_data(hours=24):
                              filed_today=sum(t["created"] == today for t in ts.values()),
                              closed_today=sum(t["closed"][:10] == today for t in ts.values()),
                              doing_idle=doing_idle, p1=[dict(id=t["id"], status=t["status"], title=t["title"]) for t in p1]),
-                recent=recent, owner=dict(questions=questions, memory=memory))
+                recent=recent, adrs=dict(total=len(adrs), counts=adr_c),
+                owner=dict(questions=questions, adrs=proposed, memory=memory))
 
 
 def ago(at, nowt):
@@ -1388,10 +1471,14 @@ def overview_rows(o):
                                     + (f", {len(b['doing_idle'])} with no active worktree" if b["doing_idle"] else ""), "")],
              [("blocked", "red" if c.get("blocked") else "dim"), (str(c.get("blocked", 0)), "")],
              [("today", "dim"), (f"{b['filed_today']} filed, {b['closed_today']} closed · {b['total']} in all", "dim")]]
+    ac = o["adrs"]["counts"]
+    if o["adrs"]["total"]:
+        brows.append([("ADRs", "dim"), (f"{o['adrs']['total']} · " + ", ".join(f"{ac[k]} {k}" for k in ADR_ORDER + ("none",) if k and ac.get(k)), "dim")])
     if b["doing_idle"]:
         brows.append([("idle", "dim"), (" ".join(b["doing_idle"][:12]) + (" …" if len(b["doing_idle"]) > 12 else ""), "dim")])
-    q, mem = o["owner"]["questions"], o["owner"]["memory"]
+    q, mem, pa = o["owner"]["questions"], o["owner"]["memory"], o["owner"]["adrs"]
     orows = [[(x["id"], "bold"), (x["title"], "")] for x in q] + \
+            [[(x["id"], "yellow bold"), (x["title"], "")] for x in pa] + \
             [[(x["id"], "bold"), (f"{x['status']} {x['kind']} to {x['to']}", STATUS_STYLE.get(x["status"], ""))] for x in mem] \
         or [[("nothing waits for you", "green")]]
     arows = []
@@ -1418,7 +1505,7 @@ def overview_rows(o):
         p1=("Open p1", f"{b['open_by_priority'].get('p1', 0)}, newest first", prows),
         integrator=("Integrator", "", irows),
         backlog=("Backlog", "", brows),
-        owner=("Waiting for you", str(len(q) + len(mem)) if q or mem else "", orows),
+        owner=("Waiting for you", str(len(q) + len(pa) + len(mem)) if q or pa or mem else "", orows),
         active=("Active now", f"{live} running, {len(o['active'])} worktrees moved in {o['hours']}h", arows),
         recent=(f"Landed, last {o['hours']}h", f"{landed} landed, {sum(r['kind'] != 'landed' for r in rec)} ejected", rrows))
 
@@ -2438,7 +2525,7 @@ next:
 CODES = {"bold": "1", "dim": "2", "head": "1;36", "red": "31", "yellow": "33", "green": "32", "cyan": "36"}
 STATUS_STYLE = {"doing": "yellow", "blocked": "red", "closed": "green", "ready": "green", "accepted": "green",
                 "proposed": "yellow", "stale": "red", "draft": "dim", "done": "dim", "dropped": "dim", "retired": "dim",
-                "question": "cyan"}
+                "superseded": "dim", "rejected": "dim", "deprecated": "dim", "question": "cyan"}
 PRIO_STYLE = {"p0": "red bold", "p1": "yellow", "p3": "dim"}
 
 
@@ -2511,19 +2598,13 @@ def status_view(st):
     if specs:
         heading("Specs", str(len(specs)))
         table([[(ident(f), "bold"), (spec_status(ident(f)), STATUS_STYLE.get(spec_status(ident(f)), "")), doc_title(f)] for f in specs])
-    adrs = sorted(glob.glob("project/adr/[0-9][0-9][0-9][0-9]-*.md"))
+    adrs = all_adrs()
     if adrs:
-        told = [f for f in adrs if st.get(f"ADR-{ident(f)}")]
-        heading("ADRs", f"{len(adrs)}, {len(told)} with events")
-        rows = []
-        for f in told:
-            d = st[f"ADR-{ident(f)}"]
-            extra = ", ".join(f"{k} {d[k]}" for k in ("built", "amended") if d.get(k))
-            rows.append([(f"ADR-{ident(f)}", "bold"), (d.get("status", "?"), STATUS_STYLE.get(d.get("status"), "")),
-                         doc_title(f) + (f"  ({extra})" if extra else "")])
-        table(rows)
-        if len(told) < len(adrs):
-            print(paint(f"  {len(adrs) - len(told)} with no events: xs status ADR-{ident(adrs[0])} shows one", "dim"))
+        heading("ADRs", f"{len(adrs)}: {adr_counts(adrs)}")
+        open_ = [a for a in adrs if a["status"] in ("proposed", "")]
+        table([[(a["id"], "bold"), (a["status"] or "none", STATUS_STYLE.get(a["status"], "dim")), (a["date"], "dim"), a["title"]]
+               for a in open_]) if open_ else None
+        print(paint(f"  xs adr list shows all {len(adrs)}, xs adr list accepted the accepted ones", "dim"))
     mem = entries("proposed") + entries("stale")
     if mem:
         heading("Memory", f"{len(mem)} to settle")
