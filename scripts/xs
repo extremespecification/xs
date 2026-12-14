@@ -2040,23 +2040,45 @@ next:
 
 
 def print_help():
-    """The command list: the usage in bold, its description below, wrapped to the terminal (no columns)."""
+    """The command list in two columns, the usage beside what it does, as wide as the terminal up to 140 columns; on a
+    narrow one the usage goes above. Colour only on a terminal, never with NO_COLOR."""
     tty = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-    bold, dim, end = ("\033[1m", "\033[2m", "\033[0m") if tty else ("", "", "")
-    width = min(max(shutil.get_terminal_size().columns, 40), 100)
+    bold, dim, head, end = ("\033[1m", "\033[2m", "\033[1;36m", "\033[0m") if tty else ("", "", "", "")
+    width = min(max(shutil.get_terminal_size((100, 24)).columns - 1, 40), 140)
+    usages = [u for _, rows in HELP for u, _ in rows]
+    col = max(len(u) for u in usages if len(u) <= 44)  # a longer usage takes a line of its own
 
-    def fill(text, first, rest):
-        return textwrap.fill(text, width, initial_indent=first, subsequent_indent=rest,
-                             break_long_words=False, break_on_hyphens=False)
+    def wrap(text, w):
+        return textwrap.wrap(text, w, break_long_words=False, break_on_hyphens=False) or [""]
 
-    print(fill(HELP_INTRO, "", ""))
-    for title, rows in HELP:
-        print(f"\n{bold}{title}{end}")
-        for usage, what in rows:
-            print(f"{bold}{fill(usage, '  ', '      ')}{end}\n{fill(what, '      ', '      ')}")
-    print(f"\n{bold}Notes{end}")
-    for name, text in HELP_NOTES:
-        print(fill(f"{name}: {text}", "  ", "      "))
+    def styled(usage):  # xs dimmed, the command in bold, its arguments plain
+        out = []
+        for part in usage.split(" | "):
+            xs_, _, rest = part.partition(" ")
+            cmd, _, args = rest.partition(" ")
+            out.append(f"{dim}{xs_}{end} {bold}{cmd}{end}" + (f" {args}" if args else "")) if xs_ == "xs" else out.append(part)
+        return f" {dim}|{end} ".join(out)
+
+    def rows(pairs, key_w, style):
+        two = width - 2 - key_w - 3 >= 44  # else the key goes above its text
+        pad = " " * (2 + key_w + 3) if two else "      "
+        for key, text in pairs:
+            lines = wrap(text, width - len(pad))
+            if len(key) > key_w or not two:
+                first, *more = wrap(key, width - 2)  # a usage wider than the terminal goes on, indented
+                print(f"  {style(first)}" + "".join(f"\n    {m}" for m in more))
+            else:
+                print(f"  {style(key)}{' ' * (key_w - len(key) + 3)}{lines.pop(0)}")
+            for l in lines:
+                print(pad + l)
+
+    print(f"{head}xs{end} {dim}·{end} " + "\n".join(wrap(HELP_INTRO, width - 5)).replace("\n", "\n     "))
+    for title, pairs in HELP:
+        name, sep, rest = title.partition(" (")
+        print(f"\n{head}{name}{end}" + (f"{dim} ({rest}{end}" if sep else ""))
+        rows(pairs, col, styled)
+    print(f"\n{head}Notes{end}")
+    rows(HELP_NOTES, max(len(n) for n, _ in HELP_NOTES), lambda n: f"{bold}{n}{end}")
 
 
 def main(argv):
