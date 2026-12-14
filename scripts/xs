@@ -492,6 +492,13 @@ def wip():
 
 def cmd_next(args):
     rows = [(PRIO.get(get(p, "priority"), 9), p) for p in tasks() if not ready(ident(p), p)]
+    if tty():
+        doing, limit = wip()
+        heading("Ready to start", f"doing {doing}" + (f" of {limit}" if limit else ", no WIP limit"), first=True)
+        ps = [p for _, p in sorted(rows, key=lambda r: r[0])]
+        table([[(ident(p), "bold"), (get(p, "priority"), PRIO_STYLE.get(get(p, "priority"), "")), (get(p, "type"), "dim"),
+                get_line(p, "title")] for p in ps]) if ps else print(paint("  nothing ready", "dim"))
+        return
     for _, p in sorted(rows, key=lambda r: r[0]):
         print(f"{ident(p)} {get(p, 'priority')} {get(p, 'type')} {get_line(p, 'title')}")
     doing, limit = wip()
@@ -1145,6 +1152,10 @@ def cmd_status(args):
         return
     if len(args) == 2 and args[0] == "--since":  # the report: what changed since the last one
         since = args[1] if "T" in args[1] else args[1] + "T00:00:00Z"
+        if tty():
+            table([event_row(e) for e in events() if e["at"] >= since]) if any(e["at"] >= since for e in events()) \
+                else print(paint(f"no events since {args[1]}", "dim"))
+            return
         for e in events():
             if e["at"] >= since:
                 print(e["line"].replace(f" {scope()} ", " ", 1))
@@ -1156,6 +1167,10 @@ def cmd_status(args):
         d = st.get(i, {})
         # no backslash inside an f-string expression: python < 3.12 (macOS /usr/bin/python3 is 3.9) rejects it
         status = d.get("status") or (spec_status(i) if re.match(r"S\d+$", i) else "no events")
+        if tty():
+            log = lpath("logs", f"{i}.md")
+            return entry_view(i, status, ", ".join(f"{k} {d[k]}" for k in ("branch", "built", "amended") if d.get(k)),
+                              files, [e for e in events() if e["subj"] == i], log if os.path.exists(log) else "")
         print(f"{i}: {status}"
               + "".join(f", {k} {d[k]}" for k in ("branch", "built", "amended") if d.get(k)) + "".join(f"\n  {f}" for f in files))
         for e in events():
@@ -1167,6 +1182,8 @@ def cmd_status(args):
         return
     if args:
         die("usage: xs status [T12|S03|ADR-0007|L02] | --unlanded | --since <YYYY-MM-DD or time>")
+    if tty():
+        return status_view(st)
     for p in tasks():
         t, d = ident(p), st.get(ident(p), {})
         if d.get("status") not in ("done", "dropped"):
@@ -1349,6 +1366,18 @@ def entries(status=None):
 
 
 def cmd_queue(args):
+    if tty():
+        qs = [p for p in tasks() if get(p, "type") == "decision" and status_of(ident(p)) in ("todo", "doing", "blocked")]
+        mem = entries("proposed") + entries("stale")
+        heading("Waiting for the owner", str(len(qs) + len(mem)) if qs or mem else "", first=True)
+        rows = [[(ident(p), "bold"), ("question", "cyan"), (get_line(p, "created"), "dim"), get_line(p, "title")] for p in qs]
+        for p in mem:
+            rec = re.findall(r"^Recommended \(.*?\): (.*)$", open(p).read(), re.M) if status_of(ident(p)) == "stale" else []
+            extra = (f" (replaces {get(p, 'replaces')})" if get(p, "replaces") else "") + (f" [recommended: {rec[-1]}]" if rec else "")
+            rows.append([(ident(p), "bold"), (status_of(ident(p)), STATUS_STYLE.get(status_of(ident(p)), "")),
+                         (f"{get(p, 'kind')} to {get(p, 'to')}", "dim"), text_of(p) + extra])
+        table(rows) if rows else print(paint("  nothing: no open question, no entry to promote", "dim"))
+        return
     for p in tasks():
         if get(p, "type") == "decision" and status_of(ident(p)) in ("todo", "doing", "blocked"):
             print(f"{ident(p)} question {get_line(p, 'created')} {get_line(p, 'title')}")
@@ -2039,9 +2068,121 @@ next:
 """)
 
 
-def print_help():
+# --- on a terminal ------------------------------------------------------------------------------------------------
+# Piped or redirected, every command prints the plain lines agents and scripts read; on a terminal, without NO_COLOR,
+# the views below group and colour the same facts for a person.
+
+CODES = {"bold": "1", "dim": "2", "head": "1;36", "red": "31", "yellow": "33", "green": "32", "cyan": "36"}
+STATUS_STYLE = {"doing": "yellow", "blocked": "red", "closed": "green", "ready": "green", "accepted": "green",
+                "proposed": "yellow", "stale": "red", "draft": "dim", "done": "dim", "dropped": "dim", "retired": "dim",
+                "question": "cyan"}
+PRIO_STYLE = {"p0": "red bold", "p1": "yellow", "p3": "dim"}
+
+
+def tty():
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+
+def paint(text, style=""):
+    codes = ";".join(CODES[s] for s in style.split() if s in CODES)
+    return f"\033[{codes}m{text}\033[0m" if codes and text and tty() else text
+
+
+def term_width():
+    return min(max(shutil.get_terminal_size((100, 24)).columns - 1, 40), 140)
+
+
+def heading(name, note="", first=False):
+    print(("" if first else "\n") + paint(name, "head") + (f"  {paint(note, 'dim')}" if note else ""))
+
+
+def table(rows, indent=2):
+    """Rows of cells, each text or (text, style), in aligned columns; the last column wraps to the terminal."""
+    rows = [[c if isinstance(c, tuple) else (c, "") for c in r] for r in rows]
+    if not rows:
+        return
+    n = max(len(r) for r in rows)
+    rows = [r + [("", "")] * (n - len(r)) for r in rows]
+    widths = [max(len(r[i][0]) for r in rows) for i in range(n - 1)]
+    lead = indent + sum(w + 2 for w in widths if w)
+    for r in rows:
+        cells = "".join(paint(t, st) + " " * (w - len(t) + 2) for (t, st), w in zip(r, widths) if w)
+        text, st = r[-1]
+        lines = textwrap.wrap(text, max(term_width() - lead, 20), break_long_words=False, break_on_hyphens=False) or [""]
+        print(" " * indent + cells + paint(lines[0], st) + "".join("\n" + " " * lead + paint(l, st) for l in lines[1:]))
+
+
+def doc_title(path):
+    """A spec's or an ADR's title: its first heading, else its file name."""
+    m = re.search(r"^# (.+)$", open(path).read(), re.M)
+    return m.group(1).strip() if m else os.path.basename(path)[:-3].split("-", 1)[-1].replace("-", " ")
+
+
+def event_row(e, subject=True):
+    kv = e["line"].split(f" {e['kind']}", 1)[1].strip()
+    return [(e["at"].replace("T", " ").rstrip("Z"), "dim")] + ([(e["subj"] if e["subj"] != "-" else "", "bold")] if subject else []) + \
+        [(e["kind"], "cyan"), kv]
+
+
+def status_view(st):
+    open_ = [p for p in tasks() if st.get(ident(p), {}).get("status") not in ("done", "dropped")]
+    heading("Tasks", f"{len(open_)} open", first=True)
+    rows = []
+    for p in open_:
+        t, d = ident(p), st.get(ident(p), {})
+        status, last = d.get("status", "?"), d.get("last", {})
+        where = f" on {d['branch']}" if d.get("branch") and status != "todo" else ""
+        title = get_line(p, "title") + (f"  (ejected: {last['kv'].get('reason')})" if last.get("kind") == "land.ejected" else "")
+        rows.append([(t, "bold"), (status + where, STATUS_STYLE.get(status, "")),
+                     (get(p, "priority"), PRIO_STYLE.get(get(p, "priority"), "")), (get(p, "type"), "dim"),
+                     (title, "red" if "(ejected" in title else "")])
+        for run, e in sorted(d.get("agents", {}).items(), key=lambda r: r[1]["at"]):
+            kv = e["kv"]
+            what = (f"agent {run} running since {e['at']}" + "".join(f", {kv[k]}" for k in ("role", "tool", "model", "effort") if kv.get(k))
+                    if e["kind"] == "agent.started" else f"agent {run} stopped at {e['at']}: {kv.get('reason')}"
+                    + (f", resumes at {kv['resume_at']}" if kv.get("resume_at") else "") if e["kind"] == "agent.stopped" else "")
+            if what:
+                rows.append(["", "", "", "", (what, "dim")])
+    table(rows) if rows else print(paint("  none open", "dim"))
+    specs = sorted(glob.glob("project/specs/S*-*.md"))
+    if specs:
+        heading("Specs", str(len(specs)))
+        table([[(ident(f), "bold"), (spec_status(ident(f)), STATUS_STYLE.get(spec_status(ident(f)), "")), doc_title(f)] for f in specs])
+    adrs = sorted(glob.glob("project/adr/[0-9][0-9][0-9][0-9]-*.md"))
+    if adrs:
+        told = [f for f in adrs if st.get(f"ADR-{ident(f)}")]
+        heading("ADRs", f"{len(adrs)}, {len(told)} with events")
+        rows = []
+        for f in told:
+            d = st[f"ADR-{ident(f)}"]
+            extra = ", ".join(f"{k} {d[k]}" for k in ("built", "amended") if d.get(k))
+            rows.append([(f"ADR-{ident(f)}", "bold"), (d.get("status", "?"), STATUS_STYLE.get(d.get("status"), "")),
+                         doc_title(f) + (f"  ({extra})" if extra else "")])
+        table(rows)
+        if len(told) < len(adrs):
+            print(paint(f"  {len(adrs) - len(told)} with no events: xs status ADR-{ident(adrs[0])} shows one", "dim"))
+    mem = entries("proposed") + entries("stale")
+    if mem:
+        heading("Memory", f"{len(mem)} to settle")
+        table([[(ident(p), "bold"), (status_of(ident(p)), STATUS_STYLE.get(status_of(ident(p)), "")), (get(p, "kind"), "dim"),
+                f"to {get(p, 'to')}"] for p in mem])
+
+
+def entry_view(i, status, extras, files, evs, log):
+    print(paint(i, "bold") + "  " + paint(status, STATUS_STYLE.get(status, "")) + (paint(f"  {extras}", "dim") if extras else ""))
+    for f in files:
+        print(paint(f"  {f}", "dim"))
+    if evs:
+        print()
+        table([event_row(e, subject=False) for e in evs])
+    if log:
+        heading("Log", log)
+        print(open(log).read().rstrip())
+
+
+def print_help(only=None):
     """The command list in two columns, the usage beside what it does, as wide as the terminal up to 140 columns; on a
-    narrow one the usage goes above. Colour only on a terminal, never with NO_COLOR."""
+    narrow one the usage goes above. Colour only on a terminal, never with NO_COLOR. With only, the rows of one command."""
     tty = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
     bold, dim, head, end = ("\033[1m", "\033[2m", "\033[1;36m", "\033[0m") if tty else ("", "", "", "")
     width = min(max(shutil.get_terminal_size((100, 24)).columns - 1, 40), 140)
@@ -2060,7 +2201,7 @@ def print_help():
         return f" {dim}|{end} ".join(out)
 
     def rows(pairs, key_w, style):
-        two = width - 2 - key_w - 3 >= 44  # else the key goes above its text
+        two = key_w and width - 2 - key_w - 3 >= 44  # else the key goes above its text
         pad = " " * (2 + key_w + 3) if two else "      "
         for key, text in pairs:
             lines = wrap(text, width - len(pad))
@@ -2072,11 +2213,22 @@ def print_help():
             for l in lines:
                 print(pad + l)
 
-    print(f"{head}xs{end} {dim}·{end} " + "\n".join(wrap(HELP_INTRO, width - 5)).replace("\n", "\n     "))
+    def mine(usage):
+        return only is None or any(part.split()[1:2] == [only] for part in usage.split(" | "))
+
+    if only is None:
+        print(f"{head}xs{end} {dim}·{end} " + "\n".join(wrap(HELP_INTRO, width - 5)).replace("\n", "\n     "))
+    shown = 0
     for title, pairs in HELP:
+        pairs = [(u, w) for u, w in pairs if mine(u)]
+        if not pairs:
+            continue
         name, sep, rest = title.partition(" (")
-        print(f"\n{head}{name}{end}" + (f"{dim} ({rest}{end}" if sep else ""))
-        rows(pairs, col, styled)
+        print(("\n" if only is None or shown else "") + f"{head}{name}{end}" + (f"{dim} ({rest}{end}" if sep else ""))
+        rows(pairs, max([len(u) for u, _ in pairs if len(u) <= 44], default=0) if only else col, styled)
+        shown += 1
+    if only is not None:
+        return shown
     print(f"\n{head}Notes{end}")
     rows(HELP_NOTES, max(len(n) for n, _ in HELP_NOTES), lambda n: f"{bold}{n}{end}")
 
@@ -2084,6 +2236,10 @@ def print_help():
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print_help()
+        return
+    if "-h" in argv[1:] or "--help" in argv[1:]:  # before any command runs: xs file --help once filed a task "--help"
+        if not print_help(only=argv[0]):
+            die(f"unknown command {argv[0]}: xs --help")
         return
     here = os.path.dirname(os.path.realpath(__file__))  # before the chdir: __file__ may be relative
     if argv[0] == "install":  # outside any repo

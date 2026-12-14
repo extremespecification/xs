@@ -122,6 +122,10 @@ grep -q '^status:' .xs/ledger/tasks/T01-first-task.md && fail "xs file wrote a s
 [ "$(git -C .xs/ledger branch --show-current)" = xs-ledger ] || fail "the ledger is not checked out on xs-ledger"
 [ -z "$(git -C .xs/ledger merge-base xs-ledger main 2>/dev/null)" ] || fail "the ledger shares history with main"
 "$xs" file "Second task" >/dev/null
+# --help is read before any command runs: it prints that command's rows and files nothing
+out=$("$xs" file --priority p1 --help) && grep -q '^  xs file \[--type' <<<"$out" || fail "xs file --help printed no usage: $out"
+[ ! -e .xs/ledger/tasks/T03-help.md ] && ! grep -q ' T03 ' $L || fail "xs file --help filed a task"
+"$xs" nosuch -h >/dev/null 2>&1 && fail "xs nosuch -h passed for a command"
 [ "$(git rev-parse main)" = "$main0" ] && [ -z "$(git status --porcelain)" ] || fail "xs file touched main"
 [ -z "$(git -C .xs/ledger status --porcelain)" ] || fail "xs file left the ledger uncommitted"
 "$xs" next | head -n 1 | grep -q '^T01 p1 task First task$' || fail "xs next did not put the p1 first"
