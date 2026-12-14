@@ -3,6 +3,8 @@
 # integrator on throwaway repos.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+# the caller's XS_* (an agent session runs with XS_NO_PUSH=1, a ledger, a scope) would steer the throwaway repos
+for v in $(compgen -e | grep '^XS_' || true); do unset "$v"; done
 python3 "$here/adapters/claude-code/guard" --selftest
 python3 "$here/adapters/claude-code/lifecycle" --selftest
 python3 "$here/adapters/hook" --selftest
