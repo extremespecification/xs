@@ -1586,6 +1586,19 @@ def cmd_integrate(args):
     def run(*a, cwd=tw):
         return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True)
 
+    def forget_build(wt):
+        """Before a worktree goes, let the repo free what it keeps outside it: FORGET_BUILD (default: make forget-build, if the Makefile has it). Never stops the removal."""
+        cmd = os.environ.get("FORGET_BUILD", "")
+        if not cmd and subprocess.run(["make", "-n", "forget-build"], cwd=wt, capture_output=True).returncode == 0:
+            cmd = "make forget-build"
+        if not cmd:
+            return ""
+        try:
+            r = subprocess.run(["bash", "-c", cmd], cwd=wt, capture_output=True, text=True, timeout=120)
+            return "" if r.returncode == 0 else f"; {cmd} failed in {wt} (exit {r.returncode}), removal goes on"
+        except (OSError, subprocess.TimeoutExpired) as x:
+            return f"; {cmd} failed in {wt} ({type(x).__name__}), removal goes on"
+
     def outcome(e, text):
         open(done_file(e["branch"]), "w").write(text)
         os.remove(e["file"])
@@ -1663,9 +1676,11 @@ def cmd_integrate(args):
             elif e["keep"]:  # the chain goes on from what landed, or its next delivery would repeat these commits
                 if not run("status", "--porcelain", cwd=e["wt"]).stdout:
                     run("reset", "-q", "--hard", main, cwd=e["wt"])
-            elif os.path.isdir(e["wt"]) and run("worktree", "remove", e["wt"], cwd=main_wt).returncode == 0:
-                run("branch", "-D", "-q", e["branch"], cwd=main_wt)
-                note = f"; removed {e['wt']} and {e['branch']}"
+            elif os.path.isdir(e["wt"]):
+                note = forget_build(e["wt"])
+                if run("worktree", "remove", e["wt"], cwd=main_wt).returncode == 0:
+                    run("branch", "-D", "-q", e["branch"], cwd=main_wt)
+                    note += f"; removed {e['wt']} and {e['branch']}"
             outcome(e, f"landed {head}{note}\n")
             say(f"{main} is now {head}, {e['branch']} landed{note}")
         return True

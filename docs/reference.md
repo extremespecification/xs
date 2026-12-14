@@ -97,6 +97,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `CHECK_CHANGE` | `make check-change`, if the Makefile has it | what a branch passes at delivery |
 | `CHECK_GATE` | `make check` | what each round passes before `main` moves (`CHECK` is its old name) |
 | `CHECK_RELEASE` | none | what `main` passes before a release |
+| `FORGET_BUILD` | `make forget-build`, if the Makefile has it | what the integrator runs in a landed worktree just before removing it, to free what the repo keeps outside it (a build folder); its failure never stops the removal |
 | `MAIN` | `main` | the base branch |
 | `LAND_FORGE` | the `Merge train` line | `github` or `gitlab`: overrides it |
 | `XS_LEDGER` | `xs-ledger` | the ledger's branch |

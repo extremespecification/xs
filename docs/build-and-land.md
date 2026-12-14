@@ -105,6 +105,8 @@ The three checks, named by what they guarantee, not by how long they take:
 
 A test goes in the level of what it protects, not of how long it takes. `CHECK` is the old name of `CHECK_GATE`. `MAIN=<branch>` lands on another branch.
 
+Before the integrator removes a landed worktree it runs `FORGET_BUILD` (default `make forget-build`, when the Makefile has it) there, so the repo can free what it keeps outside the worktree, such as a build folder; a failure is reported in one line and never stops the removal.
+
 ### With a forge
 
 When the team lands through GitHub or GitLab, write the line `- Merge train: github` (or `gitlab`) in `AGENTS.md`. `land` then runs its refusals and `CHECK_CHANGE` as before, pushes the branch, opens the pull or merge request and queues it in GitHub's merge queue or GitLab's merge train, which rebuilds each candidate on top of the ones ahead of it and merges it when the required checks pass: the integrator's work, done by the forge. Merge with rebase, not squash: `xs sync` recognizes the merged work by its patches.

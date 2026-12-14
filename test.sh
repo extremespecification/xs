@@ -59,6 +59,16 @@ grep -q '^glab mr create .*--source-branch f-gitlab' "$t/forge.log" && grep -q '
 [ "$(git log -1 --format=%s main)" = "feat: a" ] || fail "land with a forge moved main locally"
 git worktree remove -f .xs/worktrees/f-github && git worktree remove -f .xs/worktrees/f-gitlab && git remote remove origin
 
+# land: before it removes the worktree, the repo frees what it keeps outside it (make forget-build); a failure never stops the removal
+cd "$t/repo" && git worktree add -q .xs/worktrees/fb -b fb && cd .xs/worktrees/fb
+printf 'forget-build:\n\ttouch "%s/forgot"\n' "$t" > Makefile && git add Makefile && git commit -q -m "fb: makefile"
+out=$(CHECK=true "$here/scripts/land") && grep -q 'removed' <<<"$out" || fail "land with forget-build did not clean up: $out"
+[ -f "$t/forgot" ] || fail "land removed the worktree without running make forget-build in it"
+cd "$t/repo" && git worktree add -q .xs/worktrees/fb2 -b fb2 && cd .xs/worktrees/fb2
+printf 'forget-build:\n\tfalse\n' > Makefile && git add Makefile && git commit -q -m "fb2: makefile"
+out=$(CHECK=true "$here/scripts/land") && grep -q 'removed' <<<"$out" && grep -q 'forget-build failed' <<<"$out" || fail "a failing forget-build stopped the removal or went unreported: $out"
+cd "$t/repo"
+
 # next-id: specs and ADRs are seen on other branches, in other worktrees and on the remote
 mkdir -p project/adr project/specs && touch project/adr/0001-a.md && git add project && git commit -q -m adr
 git worktree add -q .xs/worktrees/b -b b && (cd .xs/worktrees/b && mkdir -p project/specs && touch project/specs/S05-b.md && git add project && git commit -q -m b)
