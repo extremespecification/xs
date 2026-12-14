@@ -1677,8 +1677,11 @@ def cmd_integrate(args):
                 if not run("status", "--porcelain", cwd=e["wt"]).stdout:
                     run("reset", "-q", "--hard", main, cwd=e["wt"])
             elif os.path.isdir(e["wt"]):
-                note = forget_build(e["wt"])
-                if run("worktree", "remove", e["wt"], cwd=main_wt).returncode == 0:
+                # Only a clean worktree goes, so only there is the build freed; what FORGET_BUILD leaves behind
+                # (a log, a marker) must not keep the worktree, hence --force once it was clean.
+                clean = not run("status", "--porcelain", cwd=e["wt"]).stdout
+                note = forget_build(e["wt"]) if clean else ""
+                if run("worktree", "remove", *(["--force"] if clean else []), e["wt"], cwd=main_wt).returncode == 0:
                     run("branch", "-D", "-q", e["branch"], cwd=main_wt)
                     note += f"; removed {e['wt']} and {e['branch']}"
             outcome(e, f"landed {head}{note}\n")
