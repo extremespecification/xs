@@ -15,6 +15,9 @@ HELP = [
         ("xs status [T12|S03|ADR-0007|L02]", "Show the state of every entry, or of one."),
         ("xs status --unlanded", "List the tasks closed and not yet on main."),
         ("xs status --since 2026-11-23", "List every event since a date."),
+        ("xs overview [--json] [--watch [SECONDS]] [--hours N]",
+         "Show the factory at a glance: agents, the integrator's queue, what landed or was ejected lately, open tasks, "
+         "what waits for the owner. --json for a dashboard; --watch redraws it."),
         ("xs queue", "List what waits for the owner: open questions and proposals."),
         ("xs next", "List the tasks ready to start, p1 first, and the WIP in use."),
     ]),
@@ -95,7 +98,7 @@ HELP_NOTES = [
                     "XS_BY names the actor (default git user.name). MAIN names the base branch (default main). "
                     "XS_SESSION names the session in a recall."),
 ]
-import datetime as dt, fcntl, glob, json, os, re, shutil, subprocess, sys, textwrap
+import datetime as dt, fcntl, glob, json, os, re, shutil, subprocess, sys, textwrap, time
 
 LEDGER = os.environ.get("XS_LEDGER", "xs-ledger")
 LOG = "EVENTS.log"
@@ -1207,6 +1210,147 @@ def cmd_status(args):
         print(f"{ident(p)} {status_of(ident(p))} {get(p, 'kind')} to {get(p, 'to')}")
 
 
+def overview_data(hours=24):
+    """The factory at a glance, from what the runtime uses: main, the integrator's queue and lock in the git dir,
+    and the ledger's events. Read only: it writes nothing, not even a recall."""
+    st, evs = state(), events()
+    nowt = dt.datetime.now(dt.timezone.utc)
+    since = (nowt - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    main = os.environ.get("MAIN", "main")
+    head = git("log", "-1", "--format=%h%x00%s%x00%cI", main, check=False).split("\0") + ["", "", ""]
+    qdir = os.path.join(common(), "xs-queue")
+    queued = []
+    for name in sorted(os.listdir(qdir)) if os.path.isdir(qdir) else []:
+        path = os.path.join(qdir, name)
+        if re.match(r"\d+-", name) and os.path.isfile(path):
+            branch, _, _, tip = (open(path).read().split("\n") + [""] * 4)[:4]
+            at = dt.datetime.fromtimestamp(os.path.getmtime(path), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            queued.append(dict(branch=branch, tip=tip[:9], queued_at=at))
+    pid = None
+    try:
+        pid = int(open(os.path.join(common(), "xs-integrate.lock", "pid")).read())
+        os.kill(pid, 0)
+    except (OSError, ValueError):
+        pid = None
+    agents = []
+    for subj, d in st.items():
+        for run, e in d.get("agents", {}).items():
+            if e["kind"] in ("agent.started", "agent.stopped"):
+                kv = e["kv"]
+                agents.append(dict(task=subj, run=run, state="running" if e["kind"] == "agent.started" else "stopped",
+                                   since=e["at"], **{k: kv[k] for k in ("role", "tool", "model", "effort", "reason",
+                                                                         "resume_at", "branch") if kv.get(k)}))
+    agents.sort(key=lambda a: (a["state"] != "running", a["since"]))
+    open_, counts = [], {}
+    for path in tasks():
+        t, d = ident(path), st.get(ident(path), {})
+        status = d.get("status", "?")
+        counts[status] = counts.get(status, 0) + 1
+        if status not in ("done", "dropped"):
+            last = d.get("last", {})
+            open_.append(dict(id=t, status=status, priority=get(path, "priority"), type=get(path, "type"),
+                              title=get_line(path, "title"), branch=d.get("branch", "") if status != "todo" else "",
+                              ejected=last["kv"].get("reason", "") if last.get("kind") == "land.ejected" else ""))
+    open_.sort(key=lambda t: (["doing", "blocked", "closed", "todo"].index(t["status"]) if t["status"] in
+                              ("doing", "blocked", "closed", "todo") else 9, PRIO.get(t["priority"], 9), t["id"]))
+    doing, limit = wip()
+    recent = [dict(at=e["at"], kind="landed" if e["kind"] == "landed" else "ejected", task=e["subj"] if e["subj"] != "-" else "",
+                   branch=e["kv"].get("branch", ""), commit=e["kv"].get("commit", ""), reason=e["kv"].get("reason", ""))
+              for e in evs if e["kind"] in ("landed", "land.ejected") and e["at"] >= since]
+    questions = [dict(id=ident(p), title=get_line(p, "title"), created=get_line(p, "created")) for p in tasks()
+                 if get(p, "type") == "decision" and status_of(ident(p)) in ("todo", "doing", "blocked")]
+    memory = [dict(id=ident(p), status=status_of(ident(p)), kind=get(p, "kind"), to=get(p, "to")) for p in entries("proposed") + entries("stale")]
+    return dict(repo=os.path.basename(os.getcwd()), at=nowt.strftime("%Y-%m-%dT%H:%M:%SZ"), hours=hours,
+                main=dict(branch=main, head=head[0], subject=head[1], at=head[2]),
+                integrator=dict(running=pid is not None, pid=pid, queued=queued, stalled=bool(queued) and pid is None),
+                agents=agents, wip=dict(doing=doing, limit=limit),
+                tasks=dict(counts=counts, open=open_, ready=[ident(p) for p in tasks() if not ready(ident(p), p)]),
+                recent=recent, owner=dict(questions=questions, memory=memory))
+
+
+def ago(at, nowt):
+    try:
+        s = int((nowt - dt.datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds())
+    except ValueError:
+        return at
+    return f"{s // 86400}d" if s >= 86400 else f"{s // 3600}h" if s >= 3600 else f"{s // 60}m" if s >= 60 else f"{s}s"
+
+
+def overview_print(o):
+    nowt = dt.datetime.fromisoformat(o["at"].replace("Z", "+00:00"))
+    m, integ = o["main"], o["integrator"]
+    print(paint(o["repo"], "head") + paint(" · ", "dim") + f"{m['branch']} " + paint(m["head"], "bold") + f" {m['subject']}"
+          + paint(f"  {ago(m['at'], nowt)} ago" if m["at"] else "", "dim"))
+    run = [a for a in o["agents"] if a["state"] == "running"]
+    heading("Agents", f"{len(run)} running, {len(o['agents']) - len(run)} stopped")
+    table([[(a["task"], "bold"), (a.get("role", a["run"]), ""),
+            (f"{a['state']} {ago(a['since'], nowt)}", "yellow" if a["state"] == "running" else "red"),
+            (" ".join(a[k] for k in ("tool", "model", "effort") if a.get(k))
+             + (f"  {a['reason']}" if a.get("reason") else "") + (f", resumes {a['resume_at']}" if a.get("resume_at") else ""), "dim")]
+           for a in o["agents"]]) if o["agents"] else print(paint("  none recorded (xs agent, or xs start --run)", "dim"))
+    heading("Integrator", ("running" + (f" (pid {integ['pid']})" if integ["pid"] else "") if integ["running"] else "idle")
+            + f", {len(integ['queued'])} queued")
+    if integ["queued"] and not integ["running"]:
+        print(paint(f"  stalled: {len(integ['queued'])} queued and no integrator runs. xs integrate, in the checkout of "
+                    f"{m['branch']}, takes the queue", "red"))
+    if integ["queued"]:
+        table([[(q["branch"], "bold"), (q["tip"], "dim"), (f"queued {ago(q['queued_at'], nowt)} ago", "dim")] for q in integ["queued"]])
+    rec = o["recent"]
+    landed = sum(r["kind"] == "landed" for r in rec)
+    heading(f"Last {o['hours']}h", f"{landed} landed, {len(rec) - landed} ejected")
+    table([[(r["at"][5:16].replace("T", " "), "dim"), (r["kind"], "green" if r["kind"] == "landed" else "red"),
+            (r["task"], "bold"), r["branch"], (r["commit"][:9] or r["reason"], "dim" if r["commit"] else "red")]
+           for r in rec[-12:]]) if rec else print(paint("  nothing landed", "dim"))
+    if len(rec) > 12:
+        print(paint(f"  and {len(rec) - 12} earlier: xs status --since", "dim"))
+    t, w = o["tasks"], o["wip"]
+    heading("Tasks", ", ".join(f"{n} {k}" for k, n in sorted(t["counts"].items()) if k not in ("done", "dropped")) or "none open"
+            + f" · ready {len(t['ready'])} · doing {w['doing']}" + (f" of {w['limit']}" if w["limit"] else ", no WIP limit"))
+    table([[(x["id"], "bold"), (x["status"] + (f" on {x['branch']}" if x["branch"] else ""), STATUS_STYLE.get(x["status"], "")),
+            (x["priority"], PRIO_STYLE.get(x["priority"], "")), (x["type"], "dim"),
+            (x["title"] + (f"  (ejected: {x['ejected']})" if x["ejected"] else ""), "red" if x["ejected"] else "")]
+           for x in t["open"][:15]]) if t["open"] else print(paint("  none open", "dim"))
+    if len(t["open"]) > 15:
+        print(paint(f"  and {len(t['open']) - 15} more: xs status", "dim"))
+    q, mem = o["owner"]["questions"], o["owner"]["memory"]
+    heading("Waiting for you", f"{len(q)} questions, {len(mem)} entries" if q or mem else "")
+    rows = [[(x["id"], "bold"), ("question", "cyan"), x["title"]] for x in q] + \
+           [[(x["id"], "bold"), (x["status"], STATUS_STYLE.get(x["status"], "")), f"{x['kind']} to {x['to']}"] for x in mem]
+    table(rows) if rows else print(paint("  nothing", "dim"))
+
+
+def cmd_overview(args):
+    """xs overview [--json] [--watch [SECONDS]] [--hours N]: agents, the integrator, what landed, tasks, the owner's queue."""
+    hours = int(opt(args, "--hours", "24") or 24)
+    as_json = "--json" in args
+    watch = "--watch" in args
+    every = 5
+    if watch:
+        i = args.index("--watch")
+        if i + 1 < len(args) and args[i + 1].isdigit():
+            every = int(args.pop(i + 1))
+    if [a for a in args if a not in ("--json", "--watch")]:
+        die("usage: xs overview [--json] [--watch [SECONDS]] [--hours N]")
+    global _state
+    while True:
+        _state = None
+        o = overview_data(hours)
+        if as_json:
+            print(json.dumps(o, indent=None if watch else 2), flush=True)
+        else:
+            if watch and tty():
+                print("\033[H\033[2J", end="")
+            overview_print(o)
+            if watch:
+                print(paint(f"\nevery {every}s · ctrl-c to stop", "dim"), flush=True)
+        if not watch:
+            return
+        try:
+            time.sleep(every)
+        except KeyboardInterrupt:
+            return
+
+
 # --- memory -------------------------------------------------------------------------------------------------------
 
 DEST = {"rule": "AGENTS.md", "design": "DESIGN.md", "knowledge": "CONTEXT.md"}
@@ -2254,6 +2398,7 @@ def main(argv):
      "file": lambda a: file_task(a, "task.filed"),
      "ask": lambda a: file_task(a, "question.asked"),
      "next": cmd_next,
+     "overview": cmd_overview,
      "start": cmd_start,
      "agent": cmd_agent,
      "sync": cmd_sync,

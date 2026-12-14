@@ -11,6 +11,7 @@ Every release of XS, newest first. The format follows [Keep a Changelog](https:/
 
 ### Toolset
 
+- `xs overview` shows the factory at a glance, read only: main's head, the agents running or stopped, the integrator (running or idle, what waits in its queue, and "stalled" in red when entries wait and no integrator runs), what landed or was ejected in the last 24 hours (`--hours N`), the open tasks and what waits for the owner. `--json` gives the same facts for a dashboard; `--watch [SECONDS]` redraws it.
 - On a terminal, `xs status`, `next` and `queue` group and colour what they print: tasks, specs, ADRs and memory in sections with aligned columns, the status and the priority in colour, the ADRs with no events in one line (a repo with 383 ADRs printed 383 lines of "no events"), and an empty queue says so. `xs status <id>` and `--since` dim the times. Piped or redirected, or with `NO_COLOR`, they print the same lines as before, which agents and scripts read.
 - `xs <command> --help` (or `-h`) prints that command's rows of the help and runs nothing; before, `xs file --help` filed a task titled "--help".
 - `xs` with no arguments prints its commands in two columns, the usage beside what it does, as wide as the terminal up to 140 columns; before, it wrapped at 100 and put every description on a line of its own. Section titles in colour, `xs` dimmed and the command in bold; below about 90 columns the usage goes above its text, and a usage wider than the terminal goes on indented.

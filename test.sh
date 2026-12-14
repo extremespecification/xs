@@ -380,6 +380,16 @@ PY
 "$xs" status T06 | grep -q '^T06: doing, branch t06' || fail "an agent event changed the task's state"
 "$xs" status --since 2000-01-01 | grep -q '^[0-9TZ:-]* T06 agent.stopped run=r1' || fail "xs status --since did not list the events"
 [ -z "$("$xs" status --since 2999-01-01)" ] || fail "xs status --since listed old events"
+# overview: one read of the factory, as text and as JSON; it writes nothing
+before=$(git -C .xs/ledger rev-parse HEAD)
+out=$("$xs" overview) && grep -q '^Agents' <<<"$out" && grep -q '^Integrator  idle, 0 queued' <<<"$out" || fail "xs overview: $out"
+"$xs" overview --json | python3 -c '
+import json, sys
+o = json.load(sys.stdin)
+assert o["integrator"] == {"running": False, "pid": None, "queued": [], "stalled": False}, o["integrator"]
+assert any(a["task"] == "T06" for a in o["agents"]) and any(t["id"] == "T06" and t["status"] == "doing" for t in o["tasks"]["open"]), o
+' || fail "xs overview --json lacks the integrator, the agent or the task"
+[ "$(git -C .xs/ledger rev-parse HEAD)" = "$before" ] || fail "xs overview wrote to the ledger"
 
 # handoff and takeover: the state of a task in git, the uncommitted work as a patch, a brief any tool can follow
 "$xs" handoff T06 >/dev/null 2>&1 && fail "xs handoff ran without a next step"
