@@ -1210,10 +1210,62 @@ def cmd_status(args):
         print(f"{ident(p)} {status_of(ident(p))} {get(p, 'kind')} to {get(p, 'to')}")
 
 
+TASK_IN_NAME = re.compile(r"(?:^|[^a-z0-9])t(\d+)(?=[^0-9]|$)", re.I)
+AGENT_PROCS = ("claude", "codex", "cursor-agent", "devin", "gemini", "aider", "goose", "opencode", "amp")
+
+
+def all_tasks():
+    """Every task the repo keeps, id -> facts: the ledger's, and the files of project/tasks on main in a repo that
+    never migrated them (their status in the frontmatter). The ledger wins where both hold an id."""
+    out = {}
+    for path in sorted(glob.glob("project/tasks/T*-*.md")):
+        head = open(path, errors="replace").read(1500)
+        m = re.match(r"---\n(.*?\n)---", head, re.S)
+        fm = dict(re.findall(r"^(\w+):[ \t]*(.*?)[ \t]*(?:#.*)?$", m.group(1), re.M)) if m else {}
+        out[ident(path)] = dict(id=ident(path), status=fm.get("status", "?"), priority=fm.get("priority", ""),
+                                type=fm.get("type", "task"), title=fm.get("title", ""), created=fm.get("created", ""),
+                                closed=fm.get("closed", ""), branch="")
+    st = state()
+    for path in tasks():
+        t, d = ident(path), st.get(ident(path), {})
+        evs = [e for e in events() if e["subj"] == t]
+        closed = next((e["at"][:10] for e in reversed(evs) if e["kind"] in ("landed", "task.dropped")), "")
+        out[t] = dict(id=t, status=d.get("status", "?"), priority=get(path, "priority"), type=get(path, "type"),
+                      title=get_line(path, "title"), created=get_line(path, "created"), closed=closed,
+                      branch=d.get("branch", ""))
+    return out
+
+
+def live_processes():
+    """cwd -> names of the agent and test processes running there (lsof and ps: one call each)."""
+    try:
+        cwd = subprocess.run(["lsof", "-n", "-d", "cwd", "-Fpn"], capture_output=True, text=True, timeout=5).stdout
+        ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    cmd = {}
+    for line in ps.splitlines():
+        pid, _, c = line.strip().partition(" ")
+        cmd[pid] = c
+    out, pid = {}, None
+    for line in cwd.splitlines():
+        if line.startswith("p"):
+            pid = line[1:]
+        elif line.startswith("n") and pid:
+            words = cmd.get(pid, "").split()
+            exe = os.path.basename(words[0]) if words else ""
+            name = next((a for a in AGENT_PROCS if a == exe or f"/{a}/" in (words[0] if words else "")), "")
+            if not name and exe in ("node", "python3", "python", "make", "bash", "npm", "npx", "pytest", "cargo", "go"):
+                name = "tests" if any(w in " ".join(words) for w in ("test", "check", "vitest", "jest", "pytest")) else ""
+            if name:
+                out.setdefault(line[1:], []).append(name)
+    return out
+
+
 def overview_data(hours=24):
-    """The factory at a glance, from what the runtime uses: main, the integrator's queue and lock in the git dir,
-    and the ledger's events. Read only: it writes nothing, not even a recall."""
-    st, evs = state(), events()
+    """The factory at a glance, from what the runtime uses: main, the integrator's queue and lock in the git dir, the
+    worktrees and the processes running in them, the tasks, and the ledger's events. Read only: it writes nothing."""
+    evs = events()
     nowt = dt.datetime.now(dt.timezone.utc)
     since = (nowt - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     main = os.environ.get("MAIN", "main")
@@ -1226,14 +1278,13 @@ def overview_data(hours=24):
             branch, _, _, tip = (open(path).read().split("\n") + [""] * 4)[:4]
             at = dt.datetime.fromtimestamp(os.path.getmtime(path), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             queued.append(dict(branch=branch, tip=tip[:9], queued_at=at))
-    pid = None
     try:
         pid = int(open(os.path.join(common(), "xs-integrate.lock", "pid")).read())
         os.kill(pid, 0)
     except (OSError, ValueError):
         pid = None
     agents = []
-    for subj, d in st.items():
+    for subj, d in state().items():
         for run, e in d.get("agents", {}).items():
             if e["kind"] in ("agent.started", "agent.stopped"):
                 kv = e["kv"]
@@ -1241,30 +1292,63 @@ def overview_data(hours=24):
                                    since=e["at"], **{k: kv[k] for k in ("role", "tool", "model", "effort", "reason",
                                                                          "resume_at", "branch") if kv.get(k)}))
     agents.sort(key=lambda a: (a["state"] != "running", a["since"]))
-    open_, counts = [], {}
-    for path in tasks():
-        t, d = ident(path), st.get(ident(path), {})
-        status = d.get("status", "?")
-        counts[status] = counts.get(status, 0) + 1
-        if status not in ("done", "dropped"):
-            last = d.get("last", {})
-            open_.append(dict(id=t, status=status, priority=get(path, "priority"), type=get(path, "type"),
-                              title=get_line(path, "title"), branch=d.get("branch", "") if status != "todo" else "",
-                              ejected=last["kv"].get("reason", "") if last.get("kind") == "land.ejected" else ""))
-    open_.sort(key=lambda t: (["doing", "blocked", "closed", "todo"].index(t["status"]) if t["status"] in
-                              ("doing", "blocked", "closed", "todo") else 9, PRIO.get(t["priority"], 9), t["id"]))
-    doing, limit = wip()
+    ts = all_tasks()
+    # active: a worktree where an agent or a test runs now, or whose branch has commits not on main made in the window
+    procs, active = live_processes(), []
+    cutoff = (nowt - dt.timedelta(hours=hours)).timestamp()
+    by_branch = {t["branch"]: t["id"] for t in ts.values() if t["branch"]}
+    for blk in git("worktree", "list", "--porcelain").split("\n\n"):
+        d = dict((l.split(" ", 1) + [""])[:2] for l in blk.splitlines() if l)
+        wt, branch = d.get("worktree", ""), d.get("branch", "").replace("refs/heads/", "")
+        if not wt or branch in (main, os.environ.get("XS_LEDGER", LEDGER)) or wt.endswith("/_integrate"):
+            continue
+        here = sorted({n for p, ns in procs.items() if p == wt or p.startswith(wt + os.sep) for n in ns})
+        ct, _, subject = git("-C", wt, "log", "-1", "--format=%ct %s", check=False).partition(" ")
+        recent = ct.isdigit() and int(ct) >= cutoff
+        if not here and not recent:
+            continue
+        ahead = int(git("-C", wt, "rev-list", "--count", f"{main}..HEAD", check=False) or 0)
+        if not here and not ahead:
+            continue
+        m = TASK_IN_NAME.search(branch) or TASK_IN_NAME.search(os.path.basename(wt))
+        tid = by_branch.get(branch) or (f"T{int(m.group(1))}" if m else "")
+        tid = tid if tid in ts else (f"T{m.group(1)}" if m and f"T{m.group(1)}" in ts else tid)
+        t = ts.get(tid, {})
+        active.append(dict(worktree=os.path.relpath(wt, os.getcwd()) if wt.startswith(os.getcwd()) else wt.replace(os.path.expanduser("~"), "~"),
+                           branch=branch or "(detached)", task=tid, task_title=t.get("title", ""), task_status=t.get("status", ""),
+                           processes=here, ahead=ahead,
+                           last_commit_at=dt.datetime.fromtimestamp(int(ct), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ct.isdigit() else "",
+                           last_subject=subject))
+    active.sort(key=lambda a: (not a["processes"], a["last_commit_at"] and -dt.datetime.fromisoformat(a["last_commit_at"].replace("Z", "+00:00")).timestamp()))
+    counts, prio = {}, {}
+    for t in ts.values():
+        counts[t["status"]] = counts.get(t["status"], 0) + 1
+        if t["status"] in ("todo", "open", "doing", "blocked"):
+            prio[t["priority"] or "-"] = prio.get(t["priority"] or "-", 0) + 1
+    today = dt.date.today().isoformat()
+    worked = {a["task"] for a in active}
+    doing_idle = sorted((t["id"] for t in ts.values() if t["status"] == "doing" and t["id"] not in worked),
+                        key=lambda i: int(i[1:]) if i[1:].isdigit() else 0, reverse=True)
+    p1 = sorted((t for t in ts.values() if t["priority"] == "p1" and t["status"] in ("todo", "open", "blocked")),
+                key=lambda t: int(t["id"][1:]) if t["id"][1:].isdigit() else 0, reverse=True)
     recent = [dict(at=e["at"], kind="landed" if e["kind"] == "landed" else "ejected", task=e["subj"] if e["subj"] != "-" else "",
                    branch=e["kv"].get("branch", ""), commit=e["kv"].get("commit", ""), reason=e["kv"].get("reason", ""))
               for e in evs if e["kind"] in ("landed", "land.ejected") and e["at"] >= since]
-    questions = [dict(id=ident(p), title=get_line(p, "title"), created=get_line(p, "created")) for p in tasks()
-                 if get(p, "type") == "decision" and status_of(ident(p)) in ("todo", "doing", "blocked")]
+    for r in recent:
+        m = TASK_IN_NAME.search(r["branch"])
+        r["task"] = r["task"] or (f"T{m.group(1)}" if m and f"T{m.group(1)}" in ts else "")
+    questions = [dict(id=t["id"], title=t["title"], created=t["created"]) for t in ts.values()
+                 if t["type"] == "decision" and t["status"] in ("todo", "open", "doing", "blocked")]
     memory = [dict(id=ident(p), status=status_of(ident(p)), kind=get(p, "kind"), to=get(p, "to")) for p in entries("proposed") + entries("stale")]
+    doing, limit = wip()
     return dict(repo=os.path.basename(os.getcwd()), at=nowt.strftime("%Y-%m-%dT%H:%M:%SZ"), hours=hours,
                 main=dict(branch=main, head=head[0], subject=head[1], at=head[2]),
                 integrator=dict(running=pid is not None, pid=pid, queued=queued, stalled=bool(queued) and pid is None),
-                agents=agents, wip=dict(doing=doing, limit=limit),
-                tasks=dict(counts=counts, open=open_, ready=[ident(p) for p in tasks() if not ready(ident(p), p)]),
+                agents=agents, active=active,
+                backlog=dict(total=len(ts), counts=counts, open_by_priority=prio, wip_limit=limit,
+                             filed_today=sum(t["created"] == today for t in ts.values()),
+                             closed_today=sum(t["closed"][:10] == today for t in ts.values()),
+                             doing_idle=doing_idle, p1=[dict(id=t["id"], status=t["status"], title=t["title"]) for t in p1]),
                 recent=recent, owner=dict(questions=questions, memory=memory))
 
 
@@ -1276,63 +1360,82 @@ def ago(at, nowt):
     return f"{s // 86400}d" if s >= 86400 else f"{s // 3600}h" if s >= 3600 else f"{s // 60}m" if s >= 60 else f"{s}s"
 
 
-def overview_print(o):
-    nowt = dt.datetime.fromisoformat(o["at"].replace("Z", "+00:00"))
-    m, integ = o["main"], o["integrator"]
-    age = f"  {ago(m['at'], nowt)} ago" if m["at"] else ""
-    room = term_width() - len(o["repo"]) - len(m["branch"]) - len(m["head"]) - len(age) - 6
-    subject = m["subject"] if len(m["subject"]) <= room else m["subject"][:max(room - 1, 0)] + "…"
-    print(paint(o["repo"], "head") + paint(" · ", "dim") + f"{m['branch']} " + paint(m["head"], "bold") + f" {subject}" + paint(age, "dim"))
-    run = [a for a in o["agents"] if a["state"] == "running"]
-    heading("Agents", f"{len(run)} running, {len(o['agents']) - len(run)} stopped")
-    table([[(a["task"], "bold"), (a.get("role", a["run"]), ""),
-            (f"{a['state']} {ago(a['since'], nowt)}", "yellow" if a["state"] == "running" else "red"),
-            (" ".join(a[k] for k in ("tool", "model", "effort") if a.get(k))
-             + (f"  {a['reason']}" if a.get("reason") else "") + (f", resumes {a['resume_at']}" if a.get("resume_at") else ""), "dim")]
-           for a in o["agents"]]) if o["agents"] else print(paint("  none recorded (xs agent, or xs start --run)", "dim"))
-    heading("Integrator", ("running" + (f" (pid {integ['pid']})" if integ["pid"] else "") if integ["running"] else "idle")
-            + f", {len(integ['queued'])} queued")
-    if integ["queued"] and not integ["running"]:
-        print(paint(f"  stalled: {len(integ['queued'])} queued and no integrator runs. xs integrate, in the checkout of "
-                    f"{m['branch']}, takes the queue", "red"))
-    if integ["queued"]:
-        table([[(q["branch"], "bold"), (q["tip"], "dim"), (f"queued {ago(q['queued_at'], nowt)} ago", "dim")] for q in integ["queued"]])
-    rec = collapse(o["recent"])
-    landed = sum(r["times"] for r in rec if r["kind"] == "landed")
-    heading(f"Last {o['hours']}h", f"{landed} landed, {sum(r['kind'] != 'landed' for r in rec)} ejected")
-    table([[(r["at"][5:16].replace("T", " "), "dim"), (r["kind"], "green" if r["kind"] == "landed" else "red"),
-            (r["task"], "bold"), r["branch"], (r["commit"][:9] or r["reason"], "dim" if r["commit"] else "red"),
-            (f"×{r['times']}" if r["times"] > 1 else "", "yellow")]
-           for r in rec[-12:]]) if rec else print(paint("  nothing landed", "dim"))
-    if len(rec) > 12:
-        print(paint(f"  and {len(rec) - 12} earlier: xs status --since", "dim"))
-    t, w = o["tasks"], o["wip"]
-    heading("Tasks", ", ".join(f"{n} {k}" for k, n in sorted(t["counts"].items()) if k not in ("done", "dropped")) or "none open"
-            + f" · ready {len(t['ready'])} · doing {w['doing']}" + (f" of {w['limit']}" if w["limit"] else ", no WIP limit"))
-    table([[(x["id"], "bold"), (x["status"] + (f" on {x['branch']}" if x["branch"] else ""), STATUS_STYLE.get(x["status"], "")),
-            (x["priority"], PRIO_STYLE.get(x["priority"], "")), (x["type"], "dim"),
-            (x["title"] + (f"  (ejected: {x['ejected']})" if x["ejected"] else ""), "red" if x["ejected"] else "")]
-           for x in t["open"][:15]]) if t["open"] else print(paint("  none open", "dim"))
-    if len(t["open"]) > 15:
-        print(paint(f"  and {len(t['open']) - 15} more: xs status", "dim"))
-    q, mem = o["owner"]["questions"], o["owner"]["memory"]
-    heading("Waiting for you", f"{len(q)} questions, {len(mem)} entries" if q or mem else "")
-    rows = [[(x["id"], "bold"), ("question", "cyan"), x["title"]] for x in q] + \
-           [[(x["id"], "bold"), (x["status"], STATUS_STYLE.get(x["status"], "")), f"{x['kind']} to {x['to']}"] for x in mem]
-    table(rows) if rows else print(paint("  nothing", "dim"))
-
-
 def collapse(recent):
     """Landings of the same branch at the same commit, one row with a count: a branch queued twice landed twice."""
     out = []
     for r in recent:
-        if out and (out[-1]["kind"], out[-1]["branch"], out[-1]["commit"]) == (r["kind"], r["branch"], r["commit"]) and r["kind"] == "landed":
-            out[-1]["times"] += 1
-        elif r["kind"] == "landed" and any((o["branch"], o["commit"]) == (r["branch"], r["commit"]) for o in out[-6:]):
-            next(o for o in reversed(out) if (o["branch"], o["commit"]) == (r["branch"], r["commit"]))["times"] += 1
+        same = next((o for o in reversed(out[-6:]) if r["kind"] == "landed" == o["kind"] and (o["branch"], o["commit"]) == (r["branch"], r["commit"])), None)
+        if same:
+            same["times"] += 1
         else:
             out.append(dict(r, times=1))
     return out
+
+
+def overview_rows(o):
+    """The panels as (title, note, rows): rows of (text, style) cells, shared by the live view and the text."""
+    nowt = dt.datetime.fromisoformat(o["at"].replace("Z", "+00:00"))
+    integ, b = o["integrator"], o["backlog"]
+    state = ("▲ stalled", "red") if integ["stalled"] else ("● running", "green") if integ["running"] else ("○ idle", "dim")
+    irows = [[(state[0], state[1] + " bold"), (f"{len(integ['queued'])} queued" + (f", pid {integ['pid']}" if integ["pid"] else ""), "dim")]]
+    if integ["stalled"]:
+        irows.append([("no integrator runs: xs integrate in the main checkout", "red")])
+    irows += [[(q["branch"], "bold"), (q["tip"], "dim"), (f"{ago(q['queued_at'], nowt)} ago", "dim")] for q in integ["queued"]]
+    c, p = b["counts"], b["open_by_priority"]
+    open_n = sum(c.get(s_, 0) for s_ in ("todo", "open", "doing", "blocked"))
+    brows = [[(f"{open_n} open", "bold"), ("  ".join(f"{k} {p[k]}" for k in ("p0", "p1", "p2", "p3", "-") if p.get(k)), "")],
+             [("doing", "yellow"), (f"{c.get('doing', 0)}" + (f" of {b['wip_limit']}" if b["wip_limit"] else "")
+                                    + (f", {len(b['doing_idle'])} with no active worktree" if b["doing_idle"] else ""), "")],
+             [("blocked", "red" if c.get("blocked") else "dim"), (str(c.get("blocked", 0)), "")],
+             [("today", "dim"), (f"{b['filed_today']} filed, {b['closed_today']} closed · {b['total']} in all", "dim")]]
+    if b["doing_idle"]:
+        brows.append([("idle", "dim"), (" ".join(b["doing_idle"][:12]) + (" …" if len(b["doing_idle"]) > 12 else ""), "dim")])
+    q, mem = o["owner"]["questions"], o["owner"]["memory"]
+    orows = [[(x["id"], "bold"), (x["title"], "")] for x in q] + \
+            [[(x["id"], "bold"), (f"{x['status']} {x['kind']} to {x['to']}", STATUS_STYLE.get(x["status"], ""))] for x in mem] \
+        or [[("nothing waits for you", "green")]]
+    arows = []
+    for a in o["active"]:
+        live = ("● " + ", ".join(a["processes"]), "green bold") if a["processes"] else ("○", "dim")
+        arows.append([live, (a["task"] or "·", "bold" if a["task"] else "dim"), (a["branch"], ""),
+                      (f"+{a['ahead']}" if a["ahead"] else "", "cyan"), (ago(a["last_commit_at"], nowt) if a["last_commit_at"] else "", "dim"),
+                      (a["task_title"] or a["last_subject"], "" if a["task_title"] else "dim")])
+    for a in o["agents"]:
+        arows.append([("● agent" if a["state"] == "running" else "■ stopped", "yellow" if a["state"] == "running" else "red"),
+                      (a["task"], "bold"), (a.get("role", a["run"]), ""), ("", ""), (ago(a["since"], nowt), "dim"),
+                      (" ".join(a[k] for k in ("tool", "model", "reason", "resume_at") if a.get(k)), "dim")])
+    arows = arows or [[(f"no agent runs and no branch moved in {o['hours']}h", "dim")]]
+    rec = collapse(o["recent"])[::-1]
+    landed = sum(r["times"] for r in rec if r["kind"] == "landed")
+    rrows = [[(r["at"][5:16].replace("T", " "), "dim"), (r["kind"], "green" if r["kind"] == "landed" else "red bold"),
+              (r["task"] or "·", "bold" if r["task"] else "dim"), (r["branch"], ""),
+              (r["commit"][:9] if r["commit"] else r["reason"], "dim" if r["commit"] else "red"),
+              (f"×{r['times']}" if r["times"] > 1 else "", "yellow")] for r in rec] or [[("nothing landed", "dim")]]
+    live = sum(bool(a["processes"]) for a in o["active"]) + sum(a["state"] == "running" for a in o["agents"])
+    prows = [[(x["id"], "bold"), (x["status"], STATUS_STYLE.get(x["status"], "")), (x["title"], "")] for x in b["p1"]] \
+        or [[("no p1 open", "green")]]
+    return dict(
+        p1=("Open p1", f"{b['open_by_priority'].get('p1', 0)}, newest first", prows),
+        integrator=("Integrator", "", irows),
+        backlog=("Backlog", "", brows),
+        owner=("Waiting for you", str(len(q) + len(mem)) if q or mem else "", orows),
+        active=("Active now", f"{live} running, {len(o['active'])} worktrees moved in {o['hours']}h", arows),
+        recent=(f"Landed, last {o['hours']}h", f"{landed} landed, {sum(r['kind'] != 'landed' for r in rec)} ejected", rrows))
+
+
+def overview_print(o):
+    nowt = dt.datetime.fromisoformat(o["at"].replace("Z", "+00:00"))
+    m = o["main"]
+    age = f"  {ago(m['at'], nowt)} ago" if m["at"] else ""
+    room = term_width() - len(o["repo"]) - len(m["branch"]) - len(m["head"]) - len(age) - 6
+    subject = m["subject"] if len(m["subject"]) <= room else m["subject"][:max(room - 1, 0)] + "…"
+    print(paint(o["repo"], "head") + paint(" · ", "dim") + f"{m['branch']} " + paint(m["head"], "bold") + f" {subject}" + paint(age, "dim"))
+    for key in ("integrator", "active", "backlog", "owner", "p1", "recent"):
+        title, note, rows = overview_rows(o)[key]
+        heading(title, note)
+        table([list(r) for r in (rows[:15] if key == "recent" else rows[:8] if key == "p1" else rows)])
+        if key == "recent" and len(rows) > 15:
+            print(paint(f"  and {len(rows) - 15} earlier: xs status --since", "dim"))
 
 
 def overview_tui(hours, every):
@@ -1342,23 +1445,19 @@ def overview_tui(hours, every):
     def main(scr):
         curses.curs_set(0)
         curses.use_default_colors()
-        for i, c in enumerate((curses.COLOR_CYAN, curses.COLOR_GREEN, curses.COLOR_RED, curses.COLOR_YELLOW, curses.COLOR_MAGENTA), 1):
+        for i, c in enumerate((curses.COLOR_CYAN, curses.COLOR_GREEN, curses.COLOR_RED, curses.COLOR_YELLOW), 1):
             curses.init_pair(i, c, -1)
         A = {"head": curses.color_pair(1) | curses.A_BOLD, "cyan": curses.color_pair(1), "green": curses.color_pair(2),
-             "red": curses.color_pair(3), "yellow": curses.color_pair(4), "magenta": curses.color_pair(5),
-             "bold": curses.A_BOLD, "dim": curses.A_DIM, "": curses.A_NORMAL}
-
-        def attr(style):
-            v = curses.A_NORMAL
-            for s_ in style.split():
-                v |= A.get(s_, 0)
-            return v
+             "red": curses.color_pair(3), "yellow": curses.color_pair(4), "bold": curses.A_BOLD, "dim": curses.A_DIM}
 
         def put(y, x, text, style="", maxw=None):
             if maxw is not None and len(text) > maxw:
                 text = text[:max(maxw - 1, 0)] + "…" if maxw > 0 else ""
+            v = curses.A_NORMAL
+            for s_ in style.split():
+                v |= A.get(s_, 0)
             try:
-                scr.addstr(y, x, text, attr(style))
+                scr.addstr(y, x, text, v)
             except curses.error:  # the bottom-right cell
                 pass
             return len(text)
@@ -1373,7 +1472,8 @@ def overview_tui(hours, every):
             n = put(y, x + 2, f" {title} ", "head")
             if note:
                 put(y, x + 2 + n, f"{note} ", "dim", w - 5 - n)
-            cols = [max((len(r[i][0]) for r in rows if len(r) > i + 1), default=0) for i in range(max((len(r) for r in rows), default=0))]
+            ncol = max((len(r) for r in rows), default=0)
+            cols = [max((len(r[i][0]) for r in rows if len(r) > i + 1), default=0) for i in range(ncol)]
             inner = h - 2
             off = max(0, min(off, len(rows) - inner))
             for i, r in enumerate(rows[off:off + inner]):
@@ -1383,76 +1483,50 @@ def overview_tui(hours, every):
                     if room <= 0:
                         break
                     put(y + 1 + i, cx, text, style, room)
-                    cx += (cols[j] + 2) if j < len(r) - 1 else len(text)
+                    cx += (cols[j] + 2 if cols[j] else 0) if j < len(r) - 1 else len(text)
             if len(rows) > inner:
-                put(y + h - 1, x + w - 12, f" {off + 1}-{min(off + inner, len(rows))}/{len(rows)} ", "dim")
+                label = f" {off + 1}-{min(off + inner, len(rows))}/{len(rows)} "
+                put(y + h - 1, x + w - len(label) - 2, label, "dim")
             return off
 
-        focus, offs, hours_, last, o = 0, [0] * 5, hours, 0.0, None
+        order = ["active", "recent", "p1", "backlog", "owner", "integrator"]
+        focus, offs, hours_, last, o = 0, {k: 0 for k in order}, hours, 0.0, None
         scr.timeout(250)
         while True:
             if o is None or time.time() - last >= every:
                 global _state
                 _state = None
                 o, last = overview_data(hours_), time.time()
+                panels = overview_rows(o)
             nowt = dt.datetime.fromisoformat(o["at"].replace("Z", "+00:00"))
             H, W = scr.getmaxyx()
             scr.erase()
-            if W < 70 or H < 18:
-                put(0, 0, f"xs overview needs 70x18, this terminal is {W}x{H}", "red")
+            if W < 80 or H < 20:
+                put(0, 0, f"xs overview needs 80x20, this terminal is {W}x{H}", "red")
             else:
-                m, integ = o["main"], o["integrator"]
+                m = o["main"]
                 clock = dt.datetime.now().strftime("%H:%M:%S")
+                age = f"{ago(m['at'], nowt)} ago  " if m["at"] else ""
                 n = put(0, 1, f" {o['repo']} ", "head")
                 n += put(0, 1 + n, f" {m['branch']} ", "dim")
                 n += put(0, 1 + n, m["head"], "bold")
-                age = f"  {ago(m['at'], nowt)} ago" if m["at"] else ""
-                put(0, 2 + n, m["subject"], "", W - 4 - n - len(age) - len(clock) - 2)
-                put(0, W - len(age) - len(clock) - 2, age, "dim")
+                put(0, 2 + n, m["subject"], "", W - 4 - n - len(age) - len(clock))
+                put(0, W - len(age) - len(clock) - 1, age, "dim")
                 put(0, W - len(clock) - 1, clock, "dim")
-                # integrator and agents
-                state = ("▲ stalled", "red") if integ.get("stalled") else ("● running", "green") if integ["running"] else ("○ idle", "dim")
-                irows = [[(state[0], state[1] + " bold"), (f"{len(integ['queued'])} queued" + (f", pid {integ['pid']}" if integ["pid"] else ""), "dim")]]
-                if integ.get("stalled"):
-                    irows.append([("xs integrate in the main checkout takes the queue", "red")])
-                irows += [[(q["branch"], "bold"), (q["tip"], "dim"), (f"{ago(q['queued_at'], nowt)} ago", "dim")] for q in integ["queued"]]
-                run = [a_ for a_ in o["agents"] if a_["state"] == "running"]
-                arows = [[(a_["task"], "bold"), (a_.get("role", a_["run"]), ""),
-                          (f"{a_['state']} {ago(a_['since'], nowt)}", "yellow" if a_["state"] == "running" else "red"),
-                          (" ".join(a_[k] for k in ("tool", "model", "effort", "reason") if a_.get(k)), "dim")] for a_ in o["agents"]] \
-                    or [[("none recorded: xs agent, or xs start --run", "dim")]]
-                top = min(max(len(irows), len(arows)) + 2, 9)
-                lw = W // 2
-                rec = collapse(o["recent"])[::-1]
-                landed = sum(r["times"] for r in rec if r["kind"] == "landed")
-                rrows = [[(r["at"][5:16].replace("T", " "), "dim"), ("landed" if r["kind"] == "landed" else "ejected", "green" if r["kind"] == "landed" else "red bold"),
-                          (r["task"] or "·", "bold" if r["task"] else "dim"), (r["branch"], ""),
-                          (r["commit"][:9] if r["commit"] else r["reason"], "dim" if r["commit"] else "red"),
-                          (f"×{r['times']}" if r["times"] > 1 else "", "yellow")] for r in rec] or [[("nothing landed", "dim")]]
-                t, w = o["tasks"], o["wip"]
-                trows = [[(x_["id"], "bold"), (x_["status"] + (f" on {x_['branch']}" if x_["branch"] else ""), STATUS_STYLE.get(x_["status"], "")),
-                          (x_["priority"], PRIO_STYLE.get(x_["priority"], "")), (x_["type"], "dim"),
-                          (x_["title"] + (f"  (ejected: {x_['ejected']})" if x_["ejected"] else ""), "red" if x_["ejected"] else "")]
-                         for x_ in t["open"]] or [[("none open", "dim")]]
-                q, mem = o["owner"]["questions"], o["owner"]["memory"]
-                orows = [[(x_["id"], "bold"), ("question", "cyan"), (x_["title"], "")] for x_ in q] + \
-                        [[(x_["id"], "bold"), (x_["status"], STATUS_STYLE.get(x_["status"], "")), (f"{x_['kind']} to {x_['to']}", "")] for x_ in mem] \
-                        or [[("nothing waits for you", "green")]]
-                rest = H - 2 - top - 1
-                bot = max(min(max(len(trows), len(orows)) + 2, rest - 6), 4)  # tasks take what they need, history the rest
-                mid = rest - bot
-                open_n = ", ".join(f"{n_} {k}" for k, n_ in sorted(t["counts"].items()) if k not in ("done", "dropped")) or "none open"
-                specs = [("Integrator", "", irows, 1, 1, lw - 1, top), ("Agents", f"{len(run)} running", arows, 1, lw, W - lw - 1, top),
-                         (f"Last {hours_}h", f"{landed} landed, {len(rec) and sum(r['kind'] != 'landed' for r in rec)} ejected", rrows, 1 + top, 1, W - 2, mid),
-                         ("Tasks", f"{open_n} · ready {len(t['ready'])} · doing {w['doing']}" + (f"/{w['limit']}" if w["limit"] else ""), trows, 1 + top + mid, 1, int(W * 0.62), bot),
-                         ("Waiting for you", f"{len(q) + len(mem)}" if q or mem else "", orows, 1 + top + mid, 1 + int(W * 0.62), W - 2 - int(W * 0.62), bot)]
-                for i, (title, note, rows, y, x, w_, h_) in enumerate(specs):
-                    offs[i] = panel(y, x, h_, w_, title, note, rows, focus == i, offs[i])
-                keys = [("tab", "focus"), ("j/k", "scroll"), ("h", f"{hours_}h"), ("r", "refresh"), ("q", "quit")]
+                top = min(max(len(panels[k][2]) for k in ("integrator", "backlog", "owner")) + 2, 9)
+                rest = H - 2 - top
+                act = max(min(len(panels["active"][2]) + 2, rest - 6), 4)
+                w1, w2 = W // 4, int(W * 0.42)
+                lay = {"integrator": (1, 1, top, w1 - 1), "backlog": (1, w1, top, w2 - 1), "owner": (1, w1 + w2 - 1, top, W - w1 - w2),
+                       "active": (1 + top, 1, act, W - 2), "recent": (1 + top + act, 1, rest - act, int(W * 0.55)),
+                       "p1": (1 + top + act, 1 + int(W * 0.55), rest - act, W - 2 - int(W * 0.55))}
+                for k in order:
+                    y, x, h, w = lay[k]
+                    offs[k] = panel(y, x, h, w, *panels[k], order[focus] == k, offs[k])
                 cx = 1
-                for k, v in keys:
+                for k, v in (("tab", "focus"), ("j/k", "scroll"), ("h", f"{hours_}h"), ("r", "refresh"), ("q", "quit")):
                     cx += put(H - 1, cx, f" {k} ", "head") + put(H - 1, cx + len(k) + 2, f"{v}  ", "dim")
-                put(H - 1, W - 22, f"refresh {ago(dt.datetime.fromtimestamp(last, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), dt.datetime.now(dt.timezone.utc))} ago", "dim")
+                put(H - 1, W - 22, f"refreshed {int(time.time() - last)}s ago", "dim")
             scr.refresh()
             try:
                 ch = scr.getch()
@@ -1461,13 +1535,13 @@ def overview_tui(hours, every):
             if ch in (ord("q"), 27):
                 return
             if ch == 9:
-                focus = (focus + 1) % 5
+                focus = (focus + 1) % len(order)
             elif ch == curses.KEY_BTAB:
-                focus = (focus - 1) % 5
+                focus = (focus - 1) % len(order)
             elif ch in (ord("j"), curses.KEY_DOWN):
-                offs[focus] += 1
+                offs[order[focus]] += 1
             elif ch in (ord("k"), curses.KEY_UP):
-                offs[focus] = max(offs[focus] - 1, 0)
+                offs[order[focus]] = max(offs[order[focus]] - 1, 0)
             elif ch == ord("r"):
                 o = None
             elif ch == ord("h"):

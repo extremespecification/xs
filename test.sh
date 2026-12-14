@@ -382,12 +382,13 @@ PY
 [ -z "$("$xs" status --since 2999-01-01)" ] || fail "xs status --since listed old events"
 # overview: one read of the factory, as text and as JSON; it writes nothing
 before=$(git -C .xs/ledger rev-parse HEAD)
-out=$("$xs" overview) && grep -q '^Agents' <<<"$out" && grep -q '^Integrator  idle, 0 queued' <<<"$out" || fail "xs overview: $out"
+out=$("$xs" overview) && grep -q '^Active now' <<<"$out" && grep -q '^  ○ idle  0 queued' <<<"$out" && grep -q '^Backlog' <<<"$out" || fail "xs overview: $out"
 "$xs" overview --json | python3 -c '
 import json, sys
 o = json.load(sys.stdin)
 assert o["integrator"] == {"running": False, "pid": None, "queued": [], "stalled": False}, o["integrator"]
-assert any(a["task"] == "T06" for a in o["agents"]) and any(t["id"] == "T06" and t["status"] == "doing" for t in o["tasks"]["open"]), o
+assert any(a["task"] == "T06" for a in o["agents"]) and o["backlog"]["counts"].get("doing", 0) >= 1, o
+assert "T06" in o["backlog"]["doing_idle"] or any(a["task"] == "T06" for a in o["active"]), o
 ' || fail "xs overview --json lacks the integrator, the agent or the task"
 [ "$(git -C .xs/ledger rev-parse HEAD)" = "$before" ] || fail "xs overview wrote to the ledger"
 
