@@ -3,8 +3,9 @@
 # integrator on throwaway repos.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-# the caller's XS_* (an agent session runs with XS_NO_PUSH=1, a ledger, a scope) would steer the throwaway repos
-for v in $(compgen -e | grep '^XS_' || true); do unset "$v"; done
+# the caller's settings would steer the throwaway repos: an agent session runs with XS_NO_PUSH=1, and land with
+# CHECK_GATE="bash test.sh" hands it to the lands below, which would run this file again in their repos
+for v in $(compgen -e | grep -E '^(XS_|OTEL_EXPORTER_OTLP_|CHECK_|CHECK$|FORGET_BUILD$|MAIN$|LAND_FORGE$)' || true); do unset "$v"; done
 python3 "$here/adapters/claude-code/guard" --selftest
 python3 "$here/adapters/claude-code/lifecycle" --selftest
 python3 "$here/adapters/hook" --selftest
