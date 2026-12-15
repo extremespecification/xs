@@ -1225,11 +1225,22 @@ def cmd_status(args):
     """The ledger as text: what agents and people read instead of a status line in a file."""
     st = state()
     if args == ["--unlanded"]:
-        for t, d in sorted(st.items()):
+        rows = []
+        for t, d in sorted(st.items(), key=lambda i: int(i[0][1:]) if i[0][1:].isdigit() else 0):
             if re.match(r"T\d+$", t) and d.get("status") == "closed":
                 last = d["last"]
-                why = f"ejected, {last['kv'].get('reason')}" if last["kind"] == "land.ejected" else "waiting for the integrator, or not delivered"
-                print(f"{t} closed on {d.get('branch', '?')}: {why}")
+                ejected = last["kind"] == "land.ejected"
+                why = f"ejected, {last['kv'].get('reason')}" if ejected else "waiting for the integrator, or not delivered"
+                if not tty():
+                    print(f"{t} closed on {d.get('branch', '?')}: {why}")
+                    continue
+                path = next(iter(glob.glob(lpath("tasks", f"{t}-*.md"))), "")
+                rows.append([(t, "bold"), (d.get("branch", "?"), ""), (last["at"][5:16].replace("T", " "), "dim"),
+                             (f"ejected · {last['kv'].get('reason')}" if ejected else "not landed", "red bold" if ejected else "yellow"),
+                             (get_line(path, "title") if path else "", "dim")])
+        if tty():
+            heading("Closed, not on main", f"{len(rows)} task" + ("s" * (len(rows) != 1)) + " · ejected ones go back to an implementer", first=True)
+            table(rows) if rows else print(paint("  every closed task is on main", "dim"))
         return
     if len(args) == 2 and args[0] == "--since":  # the report: what changed since the last one
         since = args[1] if "T" in args[1] else args[1] + "T00:00:00Z"
@@ -1926,7 +1937,19 @@ def cmd_search(args):
             hits.append((score, f))
     hits.sort(key=lambda h: (-h[0], h[1]))
     learn = lpath("learnings")
-    for score, f in hits[:10]:
+    if tty():  # the id, its title and where it is, the best first
+        heading("Search", f"{len(hits)} files match {args[0]!r}" + (", the best 10" if len(hits) > 10 else ""), first=True)
+        def row(score, f):  # an id with its title, a log as its spec's log, any other file by its path
+            i = ident(f).removesuffix(".md")
+            if not re.fullmatch(r"[A-Z]+\d+|\d{4}", i):
+                return [(str(score), "dim"), ("", ""), ("", ""), (os.path.relpath(f), "dim")]
+            head = open(f).read(300)
+            title = "Log" if f.startswith(lpath("logs")) else (get_line(f, "title") if head.startswith("---") else "") or doc_title(f)
+            return [(str(score), "dim"), (i if len(i) > 4 else f"ADR-{i}" if i.isdigit() else i, "bold"),
+                    (status_of(i) if f.startswith(learn) else "", "yellow"), (title, "")]
+        table([row(score, f) for score, f in hits[:10]]) \
+            if hits else print(paint("  nothing matches", "dim"))
+    for score, f in hits[:10] if not tty() else ():
         tag = f" [{status_of(ident(f))}]" if f.startswith(learn) else ""
         print(f"{score:3d} {f}{tag}")
     recalled([ident(f) for _, f in hits[:10] if f.startswith(learn)], "search")
@@ -2671,11 +2694,8 @@ def log_view(text):
         lead = " ".join(t for t, _ in parts if t)
         lines = textwrap.wrap((lead + " " if lead else "") + body, width, break_long_words=False, break_on_hyphens=False) or [""]
         first = lines[0]
-        for t, style in parts:  # colour the lead words where they open the first line
-            if t and first.startswith(t):
-                first = paint(t, style) + first[len(t):] if not first.startswith("\033") else first
-        if who and tag and lines[0].startswith(f"{who} {tag}:"):
-            first = paint(who, "bold") + " " + paint(tag + ":", "yellow") + lines[0][len(who) + len(tag) + 2:]
+        if lead and first.startswith(lead):  # colour the lead words, who in bold and the tag in yellow
+            first = " ".join(paint(t, st) for t, st in parts if t) + first[len(lead):]
         print(paint(f"  {day:<10}", "dim") + "  " + first)
         for more in lines[1:]:
             print(" " * pad + more)

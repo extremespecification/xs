@@ -223,6 +223,12 @@ sed -i.bak 's/^priority:/spec: S01 I1\npriority:/' .xs/ledger/tasks/T03-third-ta
 "$xs" spec S01 ready >/dev/null || fail "xs spec ready refused a spec that passes the gate: $("$xs" spec S01 ready 2>&1)"
 grep -q '^- [0-9-]*: approved by test: the outcome and R1-R3$' .xs/ledger/logs/S01.md || fail "xs spec approved wrote no Log line"
 grep -q ' S01 spec.ready status=ready by=test$' $L || fail "xs spec ready wrote no event"
+# on a terminal the Log is one entry a block: the date, then the text wrapped under itself, not under the date
+pty() { COLUMNS=60 python3 -c 'import pty, sys; sys.exit(pty.spawn(sys.argv[1:]) >> 8)' "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g; s/\r$//'; }
+"$xs" spec S01 noted "Lead, $(date +%F): a long note that cannot fit in sixty columns and has to wrap onto lines of its own" >/dev/null
+out=$(pty "$xs" status s01)
+grep -q '^  [0-9-]*  Lead a long note' <<<"$out" && grep -q '^              [a-z]' <<<"$out" && ! grep -q '^- [0-9]' <<<"$out" \
+  || fail "xs status S01 on a terminal printed the Log raw: $out"
 cp "$here/template/project/specs/S00-product.md" project/specs/
 "$xs" spec S00 done >/dev/null 2>&1 && fail "xs spec S00 done closed the standing spec"
 "$xs" status S00 | grep -q '^S00: ready' || fail "S00 is not ready"
@@ -571,6 +577,7 @@ out=$(LAND_FORGE=github PATH="$t/fakegh:$PATH" "$xs" sync) || fail "xs sync with
 grep -q ' T02 land.ejected branch=fs2 reason=red by=forge$' $L || fail "xs sync did not record the request the forge held back: $out"
 [ "$(LAND_FORGE=github PATH="$t/fakegh:$PATH" "$xs" sync)" = "nothing new on origin/main" ] || fail "xs sync recorded an ejection twice"
 "$xs" status --unlanded | grep -q '^T02 closed on fs2: ejected, red$' || fail "xs status --unlanded does not show the forge's ejection"
+pty "$xs" status --unlanded | grep -q '^  T02  *fs2  .*ejected · red' || fail "xs status --unlanded on a terminal is not a table"
 
 # p0, an incident, goes before everything
 repo prio
