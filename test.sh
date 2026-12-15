@@ -5,7 +5,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # the caller's settings would steer the throwaway repos: an agent session runs with XS_NO_PUSH=1, and land with
 # CHECK_GATE="bash test.sh" hands it to the lands below, which would run this file again in their repos
-for v in $(compgen -e | grep -E '^(XS_|OTEL_EXPORTER_OTLP_|CHECK_|CHECK$|FORGET_BUILD$|MAIN$|LAND_FORGE$)' || true); do unset "$v"; done
+for v in $(compgen -e | grep -E '^(XS_|CLAUDE_CONFIG_DIR|OTEL_EXPORTER_OTLP_|CHECK_|CHECK$|FORGET_BUILD$|MAIN$|LAND_FORGE$)' || true); do unset "$v"; done
 python3 "$here/adapters/claude-code/guard" --selftest
 python3 "$here/adapters/claude-code/lifecycle" --selftest
 python3 "$here/adapters/hook" --selftest
@@ -340,7 +340,7 @@ rm project/adr/0003-we-do-z.md
 "$here/scripts/flow" --explain | grep -q '^time to restore: p50 0.0 h, max 0.0 h (1 of 1 resolved)$' || fail "flow did not read the time to restore"
 "$here/scripts/flow" --explain | grep -q 'change failure rate 100%' || fail "flow did not read the release and its rollback"
 # xs start --run launches the agent AGENTS.md declares, in the worktree, with the brief on its input
-printf 'WIP limit: 9\n- Agent copy: `cat > brief.txt`\n' > AGENTS.md && "$xs" file "Run task" >/dev/null && git commit -q -m "agent copy" -- AGENTS.md
+printf 'WIP limit: 9\n- Agent copy: `cat > brief.txt` (a well-defined task); `false` when it needs judgment\n' > AGENTS.md && "$xs" file "Run task" >/dev/null && git commit -q -m "agent copy" -- AGENTS.md
 "$xs" start T06 --branch t06 --run nobody >/dev/null 2>&1 && fail "xs start ran an agent AGENTS.md does not declare"
 "$xs" status T06 | grep -q '^T06: todo' || fail "xs start claimed a task for an undeclared agent"
 "$xs" start T06 --branch t06 --run copy >/dev/null || fail "xs start --run failed"
@@ -402,6 +402,16 @@ assert any(a["task"] == "T06" for a in o["agents"]) and o["backlog"]["counts"].g
 assert "T06" in o["backlog"]["doing_idle"] or any(a["task"] == "T06" for a in o["active"]), o
 ' || fail "xs overview --json lacks the integrator, the agent or the task"
 [ "$(git -C .xs/ledger rev-parse HEAD)" = "$before" ] || fail "xs overview wrote to the ledger"
+# a task closed with no landing, dropped here, is counted closed today and listed beside the landings
+dropped=$("$xs" file "Overview drop" | grep -o 'T[0-9]*' | head -1) && "$xs" drop "$dropped" "not needed" >/dev/null
+"$xs" overview --json | python3 -c '
+import json, sys
+o = json.load(sys.stdin); t = sys.argv[1]
+assert any(r["task"] == t and r["kind"] == "dropped" for r in o["recent"]), o["recent"]
+closed = {r["task"] for r in o["recent"] if r["kind"] != "ejected"}
+assert o["backlog"]["closed_today"] <= len(closed), (o["backlog"]["closed_today"], closed)
+' "$dropped" || fail "xs overview counted a dropped task as closed and did not list it"
+"$xs" overview --once | grep -q "dropped  $dropped" || fail "xs overview text left out the dropped task"
 
 # handoff and takeover: the state of a task in git, the uncommitted work as a patch, a brief any tool can follow
 "$xs" handoff T06 >/dev/null 2>&1 && fail "xs handoff ran without a next step"

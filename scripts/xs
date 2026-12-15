@@ -554,12 +554,15 @@ def cmd_start(args):
 
 
 def agent_command(name):
-    """The headless command AGENTS.md declares for an agent: a line "Agent <name>: <command>"."""
+    """The headless command AGENTS.md declares for an agent: a line "Agent <name>: <command>", optionally a bullet, the command
+    in backticks with prose after it; with several backticked commands, the first."""
     text = open("AGENTS.md").read() if os.path.exists("AGENTS.md") else ""
-    m = re.search(rf"^[-*\s]*Agent {re.escape(name)}:\s*`?([^`\n]+?)`?\s*$", text, re.M)
+    m = re.search(rf"^[-*\s]*Agent {re.escape(name)}:[ \t]*(.*?)[ \t]*$", text, re.M)
     if not m:
         die(f"no agent {name} in AGENTS.md: add a line \"Agent {name}: <headless command>\"")
-    return m.group(1)
+    rest = m.group(1)
+    tick = re.search(r"`([^`\n]+)`", rest)  # a bullet may add prose and other commands after the first backticked one: the first wins
+    return tick.group(1) if tick else rest
 
 
 # --- agents (PROTOCOL §8): one agent's life as events, the same for every tool ------------------------------------
@@ -1239,7 +1242,7 @@ def cmd_status(args):
                 print(e["line"].replace(f" {scope()} ", " ", 1))
         return
     if len(args) == 1:
-        i = args[0]
+        i = args[0].upper() if re.fullmatch(r"(?i)[tsl]\d+|adr-\d+", args[0]) else args[0]  # s03 is S03
         files = glob.glob(lpath("tasks", f"{i}-*.md")) + glob.glob(lpath("learnings", f"{i}-*.md")) + \
             glob.glob(f"project/specs/{i}-*.md") + glob.glob(f"project/adr/{i.replace('ADR-', '')}-*.md" if i.startswith("ADR-") else "")
         d = st.get(i, {})
@@ -1291,6 +1294,15 @@ TASK_IN_NAME = re.compile(r"(?:^|[^a-z0-9])t(\d+)(?=[^0-9]|$)", re.I)
 AGENT_PROCS = ("claude", "codex", "cursor-agent", "devin", "gemini", "aider", "goose", "opencode", "amp")
 
 
+CLOSED_HOW = {"landed": "landed", "task.closed": "done", "question.answered": "answered", "task.dropped": "dropped"}
+
+
+def closes(e):
+    """The event that ends a task: landed, dropped, answered, or closed with nothing to land (done at once). A close
+    that waits for the integrator does not: its landing does."""
+    return e["kind"] in CLOSED_HOW and (e["kind"] != "task.closed" or e["kv"].get("status") == "done")
+
+
 def all_tasks():
     """Every task the repo keeps, id -> facts: the ledger's, and the files of project/tasks on main in a repo that
     never migrated them (their status in the frontmatter). The ledger wins where both hold an id."""
@@ -1301,15 +1313,15 @@ def all_tasks():
         fm = dict(re.findall(r"^(\w+):[ \t]*(.*?)[ \t]*(?:#.*)?$", m.group(1), re.M)) if m else {}
         out[ident(path)] = dict(id=ident(path), status=fm.get("status", "?"), priority=fm.get("priority", ""),
                                 type=fm.get("type", "task"), title=fm.get("title", ""), created=fm.get("created", ""),
-                                closed=fm.get("closed", ""), branch="")
+                                closed=fm.get("closed", ""), closed_how="closed" if fm.get("closed") else "", branch="")
     st = state()
     for path in tasks():
         t, d = ident(path), st.get(ident(path), {})
         evs = [e for e in events() if e["subj"] == t]
-        closed = next((e["at"][:10] for e in reversed(evs) if e["kind"] in ("landed", "task.dropped")), "")
+        end = next((e for e in reversed(evs) if closes(e)), None)
         out[t] = dict(id=t, status=d.get("status", "?"), priority=get(path, "priority"), type=get(path, "type"),
-                      title=get_line(path, "title"), created=get_line(path, "created"), closed=closed,
-                      branch=d.get("branch", ""))
+                      title=get_line(path, "title"), created=get_line(path, "created"), closed=end["at"] if end else "",
+                      closed_how=CLOSED_HOW.get(end["kind"], "") if end else "", branch=d.get("branch", ""))
     return out
 
 
@@ -1403,6 +1415,9 @@ def overview_data(hours=24):
         if t["status"] in ("todo", "open", "doing", "blocked"):
             prio[t["priority"] or "-"] = prio.get(t["priority"] or "-", 0) + 1
     today = dt.date.today().isoformat()
+
+    def day(at):  # the events are in UTC, the files' dates and today are local
+        return dt.datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone().date().isoformat() if len(at) > 10 else at
     worked = {a["task"] for a in active}
     doing_idle = sorted((t["id"] for t in ts.values() if t["status"] == "doing" and t["id"] not in worked),
                         key=lambda i: int(i[1:]) if i[1:].isdigit() else 0, reverse=True)
@@ -1414,6 +1429,11 @@ def overview_data(hours=24):
     for r in recent:
         m = TASK_IN_NAME.search(r["branch"])
         r["task"] = r["task"] or (f"T{m.group(1)}" if m and f"T{m.group(1)}" in ts else "")
+    # the tasks closed with no landing (dropped, answered, done at once, or closed in a file the ledger never read):
+    # the backlog counts them, so they are listed beside the landings
+    recent += [dict(at=t["closed"], kind=t["closed_how"], task=t["id"], branch=t["branch"], commit="", reason="", title=t["title"])
+               for t in ts.values() if t["closed_how"] not in ("", "landed") and t["closed"] >= since[:len(t["closed"])]]
+    recent.sort(key=lambda r: r["at"])
     questions = [dict(id=t["id"], title=t["title"], created=t["created"]) for t in ts.values()
                  if t["type"] == "decision" and t["status"] in ("todo", "open", "doing", "blocked")]
     memory = [dict(id=ident(p), status=status_of(ident(p)), kind=get(p, "kind"), to=get(p, "to")) for p in entries("proposed") + entries("stale")]
@@ -1429,7 +1449,7 @@ def overview_data(hours=24):
                 agents=agents, active=active,
                 backlog=dict(total=len(ts), counts=counts, open_by_priority=prio, wip_limit=limit,
                              filed_today=sum(t["created"] == today for t in ts.values()),
-                             closed_today=sum(t["closed"][:10] == today for t in ts.values()),
+                             closed_today=sum(bool(t["closed"]) and day(t["closed"]) == today for t in ts.values()),
                              doing_idle=doing_idle, p1=[dict(id=t["id"], status=t["status"], title=t["title"]) for t in p1]),
                 recent=recent, adrs=dict(total=len(adrs), counts=adr_c),
                 owner=dict(questions=questions, adrs=proposed, memory=memory))
@@ -1453,6 +1473,9 @@ def collapse(recent):
         else:
             out.append(dict(r, times=1))
     return out
+
+
+RECENT_STYLE = {"landed": "green", "done": "green", "answered": "green", "closed": "green", "dropped": "dim", "ejected": "red bold"}
 
 
 def overview_rows(o):
@@ -1494,10 +1517,10 @@ def overview_rows(o):
     arows = arows or [[(f"no agent runs and no branch moved in {o['hours']}h", "dim")]]
     rec = collapse(o["recent"])[::-1]
     landed = sum(r["times"] for r in rec if r["kind"] == "landed")
-    rrows = [[(r["at"][5:16].replace("T", " "), "dim"), (r["kind"], "green" if r["kind"] == "landed" else "red bold"),
-              (r["task"] or "·", "bold" if r["task"] else "dim"), (r["branch"], ""),
+    rrows = [[(r["at"][5:16].replace("T", " "), "dim"), (r["kind"], RECENT_STYLE.get(r["kind"], "")),
+              (r["task"] or "·", "bold" if r["task"] else "dim"), (r["branch"] if r["kind"] in ("landed", "ejected") else r.get("title", ""), ""),
               (r["commit"][:9] if r["commit"] else r["reason"], "dim" if r["commit"] else "red"),
-              (f"×{r['times']}" if r["times"] > 1 else "", "yellow")] for r in rec] or [[("nothing landed", "dim")]]
+              (f"×{r['times']}" if r["times"] > 1 else "", "yellow")] for r in rec] or [[("nothing landed or closed", "dim")]]
     live = sum(bool(a["processes"]) for a in o["active"]) + sum(a["state"] == "running" for a in o["agents"])
     prows = [[(x["id"], "bold"), (x["status"], STATUS_STYLE.get(x["status"], "")), (x["title"], "")] for x in b["p1"]] \
         or [[("no p1 open", "green")]]
@@ -1507,7 +1530,9 @@ def overview_rows(o):
         backlog=("Backlog", "", brows),
         owner=("Waiting for you", str(len(q) + len(pa) + len(mem)) if q or pa or mem else "", orows),
         active=("Active now", f"{live} running, {len(o['active'])} worktrees moved in {o['hours']}h", arows),
-        recent=(f"Landed, last {o['hours']}h", f"{landed} landed, {sum(r['kind'] != 'landed' for r in rec)} ejected", rrows))
+        recent=(f"Landed and closed, last {o['hours']}h",
+                ", ".join([f"{landed} landed"] + [f"{n} {k}" for k in ("done", "answered", "closed", "dropped", "ejected")
+                                                  if (n := sum(r["kind"] == k for r in rec))]), rrows))
 
 
 def overview_print(o):
@@ -2401,7 +2426,7 @@ def cmd_install(args, here):
     """Link the skills into the agent tools found in HOME, and apply each tool's adapter. Run again, it changes nothing."""
     xs, home = os.path.dirname(here), os.path.expanduser("~")
     dirs = [d for d in [opt(args, "--skills-dir")] if d]
-    claude = os.path.join(home, ".claude") if "claude-code" in tools(home) else None
+    claude = (os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")) if "claude-code" in tools(home) else None
     if claude:
         dirs.append(os.path.join(claude, "skills"))
     found = tools(home)
@@ -2621,7 +2646,39 @@ def entry_view(i, status, extras, files, evs, log):
         table([event_row(e, subject=False) for e in evs])
     if log:
         heading("Log", log)
-        print(open(log).read().rstrip())
+        log_view(open(log).read())
+
+
+LOG_LINE = re.compile(r"- (\d{4}-\d\d-\d\d):\s+(?:([^:,\n]{1,40}):\s+)?(?:([^:,\n]{1,30}), \1:\s+)?(.*)")
+
+
+def log_view(text):
+    """A spec's Log on a terminal: each entry "- date: [tag: ][Who, date: ]text" as the date, then who in bold, the tag
+    in yellow and the text, wrapped under the text and not under the date. A line of another form continues the entry."""
+    entries = []
+    for line in text.rstrip().splitlines():
+        m = LOG_LINE.match(line.strip())
+        if m:
+            entries.append(list(m.groups()))
+        elif line.strip() and entries:
+            entries[-1][3] += " " + line.strip()
+        elif line.strip():
+            entries.append(["", None, None, line.strip()])
+    pad = 14  # "  2026-12-14  "
+    width = max(term_width() - pad, 30)
+    for day, tag, who, body in entries:
+        parts = [(who, "bold"), (tag and tag + ":", "yellow")]
+        lead = " ".join(t for t, _ in parts if t)
+        lines = textwrap.wrap((lead + " " if lead else "") + body, width, break_long_words=False, break_on_hyphens=False) or [""]
+        first = lines[0]
+        for t, style in parts:  # colour the lead words where they open the first line
+            if t and first.startswith(t):
+                first = paint(t, style) + first[len(t):] if not first.startswith("\033") else first
+        if who and tag and lines[0].startswith(f"{who} {tag}:"):
+            first = paint(who, "bold") + " " + paint(tag + ":", "yellow") + lines[0][len(who) + len(tag) + 2:]
+        print(paint(f"  {day:<10}", "dim") + "  " + first)
+        for more in lines[1:]:
+            print(" " * pad + more)
 
 
 def print_help(only=None):
