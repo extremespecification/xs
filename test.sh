@@ -408,6 +408,55 @@ assert any(a["task"] == "T06" for a in o["agents"]) and o["backlog"]["counts"].g
 assert "T06" in o["backlog"]["doing_idle"] or any(a["task"] == "T06" for a in o["active"]), o
 ' || fail "xs overview --json lacks the integrator, the agent or the task"
 [ "$(git -C .xs/ledger rev-parse HEAD)" = "$before" ] || fail "xs overview wrote to the ledger"
+# the watchdog: each tool's own session files say what its agent does, read from a fake home, nothing written
+fh="$t/fakehome" && w1="$t/wt-claude" && w2="$t/wt-codex" && w3="$t/wt-gemini" && w4="$t/wt-devin" && mkdir -p "$w1" "$w2" "$w3" "$w4"
+HOME="$fh" python3 - "$xs" "$t" <<'PY' || fail "the watchdog misread a tool's sessions"
+import datetime as dt, json, os, re, runpy, sqlite3, sys, time
+xs, t = sys.argv[1:]
+sys.argv = ["xs", "--help"]
+g = runpy.run_path(xs, run_name="xs_test")
+home, now = os.environ["HOME"], dt.datetime.now(dt.timezone.utc)
+iso = lambda m: (now - dt.timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+w1, w2, w3, w4 = (os.path.realpath(f"{t}/wt-{k}") for k in ("claude", "codex", "gemini", "devin"))
+main = os.path.realpath(os.getcwd())
+def jl(path, recs):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write("".join(json.dumps(r) + "\n" for r in recs))
+# Claude Code: a subagent under its parent's folder, cwd the main checkout, its brief names its worktree; a limit
+sub = f"{home}/.claude/projects/{re.sub(r'[^A-Za-z0-9]', '-', main)}/s1/subagents/agent-a1"
+jl(sub + ".jsonl", [{"type": "user", "cwd": main, "timestamp": iso(90), "message": {"role": "user", "content": f"Work in {w1}"}},
+                    {"type": "assistant", "cwd": main, "timestamp": iso(80), "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use"}]}},
+                    {"type": "attachment", "timestamp": iso(1)}])
+json.dump({"agentType": "implementer"}, open(sub + ".meta.json", "w"))
+# Codex: its turn ended; Gemini: its last message is the model's with no tool call; Devin: a tool result, mid-turn
+d = now.strftime("%Y/%m/%d")
+jl(f"{home}/.codex/sessions/{d}/rollout-x.jsonl", [{"timestamp": iso(30), "type": "session_meta", "payload": {"cwd": w2}},
+                                                  {"timestamp": iso(20), "type": "event_msg", "payload": {"type": "task_complete"}}])
+os.makedirs(f"{home}/.gemini/tmp/g/chats")
+open(f"{home}/.gemini/tmp/g/.project_root", "w").write(w3)
+json.dump({"sessionId": "g1", "lastUpdated": iso(5), "messages": [{"type": "user"}, {"type": "gemini"}]},
+          open(f"{home}/.gemini/tmp/g/chats/session-1.json", "w"))
+os.makedirs(f"{home}/.local/share/devin/cli")
+con = sqlite3.connect(f"{home}/.local/share/devin/cli/sessions.db")
+con.executescript("create table sessions (id text, working_directory text, last_activity_at integer);"
+                  "create table message_nodes (session_id text, node_id integer, chat_message text, created_at integer);")
+con.execute("insert into sessions values ('d1', ?, ?)", (w4, int(time.time()) - 120))
+con.execute("insert into message_nodes values ('d1', 1, ?, ?)", (json.dumps({"role": "tool"}), int(time.time()) - 120))
+con.commit(); con.close()
+s = g["sessions_in"]([w1, w2, w3, w4])
+got = {w: (x[0]["tool"], x[0]["state"]) if x else None for w, x in s.items()}
+assert got == {w1: ("claude/subagent", "working"), w2: ("codex", "waiting"), w3: ("gemini", "waiting"), w4: ("devin", "working")}, got
+assert s[w1][0]["at"] == iso(80)[:19] + "Z", s[w1][0]  # an attachment is no activity of the model
+L = g["liveness"]
+assert L(s[w1], True, "", "", now)[0] == "stalled"   # mid-turn, its parent runs, 80 minutes without a record
+assert L(s[w1], False, "", "", now)[0] == "gone"     # the same, nothing runs
+json.dump({"finished": True}, open(sub + ".meta.json", "w"))
+assert L(g["sessions_in"]([w1])[w1], False, "", "", now)[0] == "done"
+assert L(s[w2], True, "", "", now)[0] == "waiting" and L(s[w2], False, "", "", now)[0] == "done"
+assert L(s[w3], True, "", "", now)[0] == "working" and L(s[w4], False, "", "", now)[0] == "working"
+assert L([], False, "", iso(30)[:19] + "Z", now)[0] == "quiet"
+assert L([dict(s[w2][0], state="limit")], False, "", "", now)[0] == "limit"
+PY
 # a task closed with no landing, dropped here, is counted closed today and listed beside the landings
 dropped=$("$xs" file "Overview drop" | grep -o 'T[0-9]*' | head -1) && "$xs" drop "$dropped" "not needed" >/dev/null
 "$xs" overview --json | python3 -c '
