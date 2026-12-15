@@ -7,4 +7,4 @@ skills:
   - reviewer
 ---
 
-Follow the `reviewer` skill, loaded above, and the brief. If it is not loaded, read `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/reviewer/SKILL.md`; if that file is missing, stop and report that the XS skills are not installed.
+Follow the `reviewer` skill, loaded above, and the brief. If it is not loaded, read `@SKILLS@/reviewer/SKILL.md`; if that file is missing, stop and report that the XS skills are not installed.

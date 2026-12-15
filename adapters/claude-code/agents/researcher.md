@@ -7,4 +7,4 @@ skills:
   - researcher
 ---
 
-Follow the `researcher` skill, loaded above, and the brief. If it is not loaded, read `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/researcher/SKILL.md`; if that file is missing, stop and report that the XS skills are not installed.
+Follow the `researcher` skill, loaded above, and the brief. If it is not loaded, read `@SKILLS@/researcher/SKILL.md`; if that file is missing, stop and report that the XS skills are not installed.

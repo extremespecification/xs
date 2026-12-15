@@ -2768,9 +2768,20 @@ def cmd_install(args, here):
     adapter = os.path.join(xs, "adapters", "claude-code")
     links = [(os.path.join(xs, "skills", n), os.path.join(d, n)) for d in dirs
              for n in sorted(os.listdir(os.path.join(xs, "skills"))) if os.path.exists(os.path.join(xs, "skills", n, "SKILL.md"))]
-    if claude:  # the role definitions of the adapter
-        links += [(os.path.join(adapter, "agents", n), os.path.join(claude, "agents", n))
-                  for n in sorted(os.listdir(os.path.join(adapter, "agents"))) if n.endswith(".md")]
+    if claude:  # the role definitions of the adapter, written with @SKILLS@ resolved: an agent reads a literal path
+        os.makedirs(os.path.join(claude, "agents"), exist_ok=True)
+        for n in sorted(os.listdir(os.path.join(adapter, "agents"))):
+            if not n.endswith(".md"):
+                continue
+            dst = os.path.join(claude, "agents", n)
+            body = open(os.path.join(adapter, "agents", n)).read().replace("@SKILLS@", os.path.join(claude, "skills"))
+            if os.path.islink(dst) and os.readlink(dst).startswith(os.path.join(adapter, "agents") + os.sep):
+                os.remove(dst)  # the link of an older xs install
+            if os.path.lexists(dst) and (os.path.islink(dst) or f"\nname: {n[:-3]}\n" not in open(dst).read()):
+                print(f"kept {dst}: it exists and is not XS's; remove it and run xs install again to write it")
+            elif not os.path.lexists(dst) or open(dst).read() != body:
+                open(dst, "w").write(body)
+                print(f"wrote {dst}")
     for src, dst in links:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if os.path.realpath(dst) == os.path.realpath(src):

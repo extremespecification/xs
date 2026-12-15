@@ -7,4 +7,4 @@ skills:
   - implementer
 ---
 
-Follow the `implementer` skill, loaded above, and the brief. If it is not loaded, read `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/implementer/SKILL.md`; if that file is missing, stop and report that the XS skills are not installed.
+Follow the `implementer` skill, loaded above, and the brief. If it is not loaded, read `@SKILLS@/implementer/SKILL.md`; if that file is missing, stop and report that the XS skills are not installed.

@@ -2,7 +2,14 @@
 # test.sh: the one check for the XS scripts. Runs the guard and digest self-tests, then where, land, xs and the
 # integrator on throwaway repos.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")" && pwd -P)
+# run on a snapshot: other sessions edit scripts/ in this tree, and a run reading a half-written file fails at random
+if [ -z "${XS_TEST_SNAPSHOT:-}" ]; then
+  snap=$(mktemp -d); trap 'rm -rf "$snap"' EXIT
+  (cd "$here" && tar --exclude=.git -cf - .) | tar -xf - -C "$snap"
+  git -C "$snap" init -q -b main  # the guard self-test reads the branch of the repo that holds it
+  XS_TEST_SNAPSHOT=1 bash "$snap/test.sh"; exit
+fi
 # the caller's settings would steer the throwaway repos: an agent session runs with XS_NO_PUSH=1, and land with
 # CHECK_GATE="bash test.sh" hands it to the lands below, which would run this file again in their repos
 for v in $(compgen -e | grep -E '^(XS_|CLAUDE_CONFIG_DIR|OTEL_EXPORTER_OTLP_|CHECK_|CHECK$|FORGET_BUILD$|MAIN$|LAND_FORGE$)' || true); do unset "$v"; done
