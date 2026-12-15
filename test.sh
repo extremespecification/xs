@@ -440,6 +440,9 @@ echo other > $w/half.txt && "$xs" takeover T06 >/dev/null 2>&1 && fail "xs takeo
 
 out=$("$here/scripts/where")
 grep -q 'ledger (xs-ledger), never lands' <<<"$out" || fail "where did not label the ledger's checkout"
+out=$(COLUMNS=100 python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' "$here/scripts/where" 2>&1 | sed 's/\x1b\[[0-9;]*m//g; s/\r$//')
+grep -q '^Worktrees$' <<<"$out" && grep -q '^  xs:ledger  *ledger  *xs-ledger, never lands' <<<"$out" && ! grep -q 'bad substitution\|syntax error' <<<"$out" \
+  || fail "where on a terminal is not sections and columns: $out"
 
 # a team: the claim is pushed with the ledger; main stays untouched; a second clone is refused
 repo team

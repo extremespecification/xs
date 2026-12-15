@@ -12,25 +12,74 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "where: not in a git
 cd "$root" || exit 1
 git rev-parse -q --verify "refs/heads/$main" >/dev/null || { echo "where: no branch '$main' here (set MAIN=)"; exit 1; }
 
-echo "$root, on $(git branch --show-current || echo detached), compared with $main"
-echo
-echo "worktrees:"
-git worktree list --porcelain | awk '/^worktree /{p=substr($0,10)} /^branch /{print p "\t" substr($0,19)} /^detached/{print p "\t(detached)"}' |
+# on a terminal: headings in colour, columns as wide as their longest cell, each state in its colour; piped, the plain
+# lines as before (the lead skill and test.sh read them)
+tty=; [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && tty=1
+paint() { if [ -n "$tty" ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf '%s' "$2"; fi; }
+section() { [ -n "$tty" ] && { echo; printf '%s' "$(paint '1;36' "$1")"; [ -n "${2:-}" ] && printf '  %s' "$(paint 2 "$2")"; echo; return; }
+         echo; echo "$1${2:+ $2}:"; }
+short() {  # on a terminal the worktree folders of xs, Codex and Claude Code by a prefix, not their whole path
+  local p=${1/#$HOME/$tilde}
+  if [ -n "$tty" ]; then
+    case "$1" in
+      ("$root"/.xs/ledger) p="xs:ledger" ;;
+      ("$root"/.xs/worktrees/*) p="xs:${1#"$root"/.xs/worktrees/}" ;;
+      ("$root"/.claude/worktrees/*) p="claude:${1#"$root"/.claude/worktrees/}" ;;
+      ("$HOME"/.codex/worktrees/*) p="codex:${1#"$HOME"/.codex/worktrees/}" ;;
+    esac
+  fi
+  printf '%s' "$p"
+}
+
+if [ -n "$tty" ]; then
+  printf '%s  %s\n' "$(paint 1 "${root/#$HOME/$tilde}")" "$(paint 2 "on $(git branch --show-current || echo detached), compared with $main")"
+else
+  echo "$root, on $(git branch --show-current || echo detached), compared with $main"
+fi
+[ -n "$tty" ] && section "Worktrees" || { echo; echo "worktrees:"; }
+rows=$(git worktree list --porcelain | awk '/^worktree /{p=substr($0,10)} /^branch /{print p "\t" substr($0,19)} /^detached/{print p "\t(detached)"}' |
 while IFS=$'\t' read -r path branch; do
   case "$path" in
-    */.xs/worktrees/_integrate) printf '  %-56s %s\n' "${path/#$HOME/$tilde}" "integrator (xs integrate), not a task"; continue ;;
-    */.xs/ledger) printf '  %-56s %s\n' "${path/#$HOME/$tilde}" "ledger ($ledger), never lands"; continue ;;
+    (*/.xs/worktrees/_integrate) printf '%s\x1f%s\x1f\x1f\x1f\x1f%s\n' "$path" "integrator" "xs integrate, not a task"; continue ;;
+    (*/.xs/ledger) printf '%s\x1f%s\x1f\x1f\x1f\x1f%s\n' "$path" "ledger" "$ledger, never lands"; continue ;;
   esac
   dirty=$(git -C "$path" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
-  note=''
+  ahead=0 when='' landed=''
   if [ "$branch" != "(detached)" ] && [ "$branch" != "$main" ]; then
     ahead=$(git rev-list --count "$main..$branch")
-    if [ "$ahead" = 0 ] && [ "$dirty" = 0 ]; then note='  landed, remove it'
-    elif [ "$ahead" != 0 ]; then note="  $ahead commit(s) not on $main, last $(git log -1 --format=%cr "$branch")"; fi
+    [ "$ahead" = 0 ] && [ "$dirty" = 0 ] && landed=1
+    [ "$ahead" != 0 ] && when=$(git log -1 --format=%cr "$branch")
   fi
-  [ "$dirty" != 0 ] && note="$note  $dirty uncommitted"
-  printf '  %-56s %-24s%s\n' "${path/#$HOME/$tilde}" "$branch" "$note"
-done
+  printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$path" "$branch" "$ahead" "$when" "$dirty" "$landed"
+done)
+if [ -z "$tty" ]; then
+  while IFS=$'\x1f' read -r path branch ahead when dirty landed; do
+    case "$branch" in
+      integrator) printf '  %-56s %s\n' "${path/#$HOME/$tilde}" "integrator (xs integrate), not a task"; continue ;;
+      ledger) printf '  %-56s %s\n' "${path/#$HOME/$tilde}" "ledger ($ledger), never lands"; continue ;;
+    esac
+    note=''
+    if [ -n "$landed" ]; then note='  landed, remove it'
+    elif [ -n "$ahead" ] && [ "$ahead" != 0 ]; then note="  $ahead commit(s) not on $main, last $when"; fi
+    [ -n "$dirty" ] && [ "$dirty" != 0 ] && note="$note  $dirty uncommitted"
+    printf '  %-56s %-24s%s\n' "${path/#$HOME/$tilde}" "$branch" "$note"
+  done <<<"$rows"
+else
+  pw=0 bw=0
+  while IFS=$'\x1f' read -r path branch _; do p=$(short "$path"); [ ${#p} -gt $pw ] && pw=${#p}; [ ${#branch} -gt $bw ] && bw=${#branch}; done <<<"$rows"
+  while IFS=$'\x1f' read -r path branch ahead when dirty landed; do
+    p=$(short "$path"); pad=$(printf '%*s' $((pw - ${#p})) ''); bpad=$(printf '%*s' $((bw - ${#branch})) '')
+    case "$branch" in
+      integrator|ledger) printf '  %s%s  %s%s  %s\n' "$(paint 2 "$p")" "$pad" "$(paint 2 "$branch")" "$bpad" "$(paint 2 "$landed")"; continue ;;
+    esac
+    note=''
+    if [ -n "$landed" ]; then note=$(paint 32 'landed · remove it')
+    elif [ "$ahead" != 0 ]; then note="$(paint 33 "$ahead not on $main")  $(paint 2 "$when")"
+    elif [ "$branch" = "$main" ]; then note=$(paint 2 'main checkout'); fi
+    [ "$dirty" != 0 ] && note="$note${note:+  }$(paint 35 "$dirty uncommitted")"
+    printf '  %s%s  %s%s  %s\n' "$p" "$pad" "$(paint 1 "$branch")" "$bpad" "$note"
+  done <<<"$rows"
+fi
 
 wt_branches=$(git worktree list --porcelain | sed -n 's@^branch refs/heads/@@p')
 git fetch -q --all 2>/dev/null || true   # teammates' branches count too; offline, the last fetch has to do
@@ -40,21 +89,37 @@ others=$(git for-each-ref --format='%(refname:short)' refs/heads refs/remotes | 
   printf '%s\n' "$wt_branches" | grep -qxF "$b" && continue
   git rev-parse -q --verify "refs/heads/${b#*/}" >/dev/null && [ "$b" != "${b#*/}" ] && git rev-parse -q --verify "refs/remotes/$b" >/dev/null && continue
   n=$(git rev-list --count "$main..$b")
-  [ "$n" != 0 ] && printf '  %-40s %s commit(s) not on %s, last %s\n' "$b" "$n" "$main" "$(git log -1 --format=%cr "$b")"
+  [ "$n" = 0 ] && continue
+  if [ -n "$tty" ]; then printf '  %-40s %s  %s\n' "$(paint 1 "$b")" "$(paint 33 "$n not on $main")" "$(paint 2 "$(git log -1 --format=%cr "$b")")"
+  else printf '  %-40s %s commit(s) not on %s, last %s\n' "$b" "$n" "$main" "$(git log -1 --format=%cr "$b")"; fi
 done)
-[ -n "$others" ] && { echo; echo "branches without a worktree:"; echo "$others"; }
+if [ -n "$others" ]; then
+  if [ -n "$tty" ]; then section "Branches without a worktree"; else echo; echo "branches without a worktree:"; fi
+  echo "$others"
+fi
 
 if git rev-parse -q --verify "refs/heads/$ledger" >/dev/null; then
   closed=$("$(dirname "$0")/xs" status --unlanded 2>/dev/null || true)
-  [ -n "$closed" ] && { echo; echo "tasks closed, not on $main:"; sed 's/^/  /' <<<"$closed"; }
+  if [ -n "$closed" ] && [ -n "$tty" ]; then
+    section "Closed, not on $main" "ejected ones go back to an implementer"
+    while read -r t _ _ b why; do
+      b=${b%:}; pad=$(printf '%*s' $((24 - ${#b})) '')
+      case "$why" in ejected*) why=$(paint '1;31' "${why/, / · }") ;; *) why=$(paint 33 "not landed") ;; esac
+      printf '  %s%*s  %s%s  %s\n' "$(paint 1 "$t")" $((5 - ${#t})) '' "$b" "$pad" "$why"
+    done <<<"$closed"
+  elif [ -n "$closed" ]; then echo; echo "tasks closed, not on $main:"; sed 's/^/  /' <<<"$closed"; fi
 fi
 
 stashes=$(git stash list | wc -l | tr -d ' ')
-[ "$stashes" != 0 ] && { echo; echo "stashes: $stashes (git stash list)"; }
+if [ "$stashes" != 0 ]; then
+  if [ -n "$tty" ]; then section "Stashes" "$stashes · git stash list"; else echo; echo "stashes: $stashes (git stash list)"; fi
+fi
 
 free_gb=$(df -Pk "$root" | awk 'NR==2 {print int($4/1048576)}')
 echo
-echo "disk: ${free_gb} GB free"
+if [ -n "$tty" ]; then
+  printf '%s  %s\n' "$(paint '1;36' Disk)" "$(paint "$([ "$free_gb" -lt 20 ] && echo '1;31' || echo 2)" "${free_gb} GB free")"
+else echo "disk: ${free_gb} GB free"; fi
 
 [ "${1:-}" = --preflight ] || exit 0
 
