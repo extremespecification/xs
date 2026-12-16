@@ -538,9 +538,14 @@ def cmd_start(args):
     def prepare():  # after the pull, in a team: a claim pushed by a teammate is seen here
         st = state().get(tid, {})
         if st.get("status") == "doing":
-            if st.get("branch") != branch:
-                die(f"{tid} is doing on {st.get('branch')}: claimed elsewhere, run xs next")
-            return [], [], "", None  # idempotent: run again, it only recreates a missing worktree
+            old = st.get("branch")
+            if old == branch:
+                return [], [], "", None  # idempotent: run again, it only recreates a missing worktree
+            if not st.get("orphan") or git("rev-parse", "-q", "--verify", f"refs/heads/{old}", check=False):
+                die(f"{tid} is doing on {old}: claimed elsewhere, run xs next")
+            # its branch landed and is gone: the next step goes on a new branch, and land must find the task there
+            line = ev(tid, "task.started", status="doing", branch=branch, by=actor(), agent=run or None)
+            return [line], [rel(path)], f"xs: {tid} goes on on {branch}", None
         why = ready(tid, path, branch)
         if why:
             die(f"{tid} cannot start: {why}")
@@ -898,25 +903,39 @@ def rel_main(path):
 
 
 def close_branch(args):
-    """xs close --branch B [--check]: what land, without --keep, runs before it queues B. Close every task in progress
-    on B, so the integrator finds it closed when B lands. A Done section is not the end of a task (it may tell a step),
-    so the choice is land's: --keep lands a step and closes nothing, land alone closes. A task without its Done section
-    refuses the whole land. --check prints the tasks it would close and closes none."""
-    check = "--check" in args
-    args = [a for a in args if a != "--check"]
+    """xs close --branch B [--check] [--keep] [--no-task]: what land runs before it queues B. Close every task in
+    progress on B, so the integrator finds it closed when B lands. A Done section is not the end of a task (it may tell
+    a step), so the choice is land's: --keep lands a step and closes nothing, land alone closes. A task without its Done
+    section refuses the whole land. A branch no task names refuses too, unless --no-task: work landed under no task is
+    how a task stays open with its work on main (T124 on jetfisco, its second step on a branch started by hand).
+    --check prints the tasks it would close and closes none."""
+    flags = {f for f in ("--check", "--keep", "--no-task") if f in args}
+    args = [a for a in args if a not in flags]
     branch = opt(args, "--branch")
     if not branch:
-        die("usage: xs close --branch <branch> [--check]")
+        die("usage: xs close --branch <branch> [--check] [--keep] [--no-task]")
+    st = state()
+    mine = sorted((t for t, d in st.items() if re.match(r"T\d+$", t) and d.get("branch") == branch
+                   and d.get("status") in ("doing", "blocked")), key=lambda t: int(t[1:]))
+    waiting = any(d.get("branch") == branch and d.get("status") == "closed" for d in st.values())  # closed first, by hand
+    if not mine and not waiting and "--no-task" not in flags and any(re.match(r"T\d+$", t) for t in st):
+        astray = sorted((t for t, d in st.items() if re.match(r"T\d+$", t) and d.get("status") in ("doing", "blocked")
+                         and d.get("orphan") and d.get("branch") and not git("rev-parse", "-q", "--verify", f"refs/heads/{d['branch']}", check=False)),
+                        key=lambda t: int(t[1:]))
+        die(f"no task in progress on {branch}: its landing would close none. Run xs start <task> --branch {branch} "
+            f"for the task it carries" + (f" (in progress, their branch gone: {' '.join(astray)})" if astray else "")
+            + ", or land --no-task for work of no task")
+    if "--keep" in flags:
+        return
     tids, kept = [], []
-    for t in sorted((t for t, d in state().items() if re.match(r"T\d+$", t) and d.get("branch") == branch
-                     and d.get("status") in ("doing", "blocked")), key=lambda t: int(t[1:])):
+    for t in mine:
         p = find(t)
         done = re.search(r"^## Done[ \t]*$", open(p).read(), re.M) and get(p, "type") != "decision"
         (tids if done else kept).append(t)
     if kept:
         die(f"{' '.join(kept)} on {branch} has no Done section: land closes every task of its branch. Write it, or "
             f"land --keep to deliver a step and close nothing")
-    if check:
+    if "--check" in flags:
         print(" ".join(tids))
         return
     for t in tids:

@@ -286,8 +286,8 @@ git commit -q -m "L01" -- AGENTS.md
 grep -q 'learning.recalled' $L && fail "a recall reached the ledger"
 "$xs" file "Change a" >/dev/null && "$xs" start T04 --branch t04 >/dev/null
 cd .xs/worktrees/t04 && echo changed > a.txt
-printf '\n## Done\n\n- Proof: `true`.\n' >> "$t/xsr/.xs/ledger/tasks/T04-change-a.md" && "$xs" close T04 --yes >/dev/null
-git add a.txt && git commit -q -m "T04" -- a.txt
+printf '\n## Done\n\n- Proof: `true`.\n' >> "$t/xsr/.xs/ledger/tasks/T04-change-a.md"
+git add a.txt && git commit -q -m "T04" -- a.txt  # land closes T04
 CHECK=true "$here/scripts/land" >/dev/null || fail "land refused T04"
 cd "$t/xsr"
 grep -q '^2\. Measure fixes on fixed recordings (L01, stale: a.txt changed)$' AGENTS.md || fail "landing did not mark L01 stale on main"
@@ -549,7 +549,7 @@ repo q
 echo one > shared.txt && git add shared.txt && git commit -q -m one
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 mkdir "$common/xs-integrate.lock" && echo $$ > "$common/xs-integrate.lock/pid"   # hold the lock: no integrator starts
-deliver() { git worktree add -q ".xs/worktrees/$1" -b "$1" && (cd ".xs/worktrees/$1" && eval "$2" && git add -A && git commit -q -m "$1" && "$here/scripts/land" --queue >/dev/null) || fail "land --queue refused $1"; }
+deliver() { git worktree add -q ".xs/worktrees/$1" -b "$1" && (cd ".xs/worktrees/$1" && eval "$2" && git add -A && git commit -q -m "$1" && "$here/scripts/land" --no-task --queue >/dev/null) || fail "land --queue refused $1"; }
 deliver b1 'echo a > a1.txt'
 deliver b2 'echo a > a2.txt'
 deliver b3 'echo three > shared.txt'
@@ -611,16 +611,16 @@ unset CHECK_GATE
   "$xs" close T02 --yes >/dev/null && CHECK_GATE='! test -f red.txt' "$here/scripts/land" >/dev/null 2>&1) && fail "a red branch landed"
 out=$("$here/scripts/where"); grep -q "T02 closed on r1: ejected, red" <<<"$out" || fail "where did not show the ejected task: $out $(tail -5 .xs/ledger/EVENTS.log)"
 git worktree add -q .xs/worktrees/u1 -b u1 && (cd .xs/worktrees/u1 && echo a > u1.txt && git add u1.txt && git commit -q -m u1 &&
-  CHECK_GATE="echo x >> $t/q/.xs/ledger/EVENTS.log" "$here/scripts/land" >/dev/null 2>&1) || fail "a ledger that failed after main moved stopped land"
+  CHECK_GATE="echo x >> $t/q/.xs/ledger/EVENTS.log" "$here/scripts/land" --no-task >/dev/null 2>&1) || fail "a ledger that failed after main moved stopped land"
 [ "$(git log -1 --format=%s main)" = u1 ] && ! grep -q 'branch=u1' .xs/ledger/EVENTS.log || fail "the failed ledger write is not as expected"
 "$xs" file "Next" >/dev/null && grep -q ' - landed on=main .*branch=u1 by=land$' .xs/ledger/EVENTS.log || fail "the next command did not write the integrator's events"
 
 # a branch named with a slash (task/x, feat/x): the outcome is recorded and read back, landed or ejected
 git worktree add -q .xs/worktrees/sl1 -b task/green && (cd .xs/worktrees/sl1 && echo a > sl1.txt && git add sl1.txt && git commit -q -m sl1 &&
-  CHECK_GATE=true "$here/scripts/land" >/dev/null 2>&1) || fail "land failed for a branch named with a slash"
+  CHECK_GATE=true "$here/scripts/land" --no-task >/dev/null 2>&1) || fail "land failed for a branch named with a slash"
 [ -f sl1.txt ] || fail "a branch named with a slash did not land"
 git worktree add -q .xs/worktrees/sl2 -b task/red && (cd .xs/worktrees/sl2 && echo a > slred.txt && git add slred.txt && git commit -q -m sl2)
-out=$(cd .xs/worktrees/sl2 && CHECK_GATE='! test -f slred.txt' "$here/scripts/land" 2>&1) && fail "a red branch named with a slash landed"
+out=$(cd .xs/worktrees/sl2 && CHECK_GATE='! test -f slred.txt' "$here/scripts/land" --no-task 2>&1) && fail "a red branch named with a slash landed"
 grep -q '^ejected red' <<<"$out" && ! grep -q Traceback <<<"$out" || fail "land did not print the ejection of a branch named with a slash: $out"
 [ ! -f slred.txt ] || fail "a red branch named with a slash reached main"
 ls "$common"/*-queue/done | grep -q '^task%2Fred$' || fail "the outcome of a branch named with a slash is not in the done folder"
@@ -794,6 +794,20 @@ out=$(cd .xs/worktrees/lc1 && CHECK=true "$here/scripts/land" 2>&1) || fail "lan
 "$xs" status T02 | grep -q '^T02: done' || fail "land did not close and land T02"
 grep -qE ' T01 task.closed status=closed .*' $L && grep -qE ' T01 landed status=done .*branch=lc1' $L || fail "land did not close T01 before the integrator landed it"
 [ "$(grep -cE ' - landed .*branch=lc1' $L)" = 1 ] || fail "the closing land of lc1 went under - though land closed its tasks"
+# T124 on jetfisco: step 1 landed under -, its branch gone; step 2 on a new branch, started by hand. land
+# refuses a branch no task names and says which task lost its branch; xs start moves the task there; land closes it
+"$xs" file "Two steps" >/dev/null && "$xs" start T03 --branch st1 >/dev/null || fail "steps: xs start failed"
+echo s1 > .xs/worktrees/st1/s1.txt && git -C .xs/worktrees/st1 add s1.txt && git -C .xs/worktrees/st1 commit -q -m "step 1"
+(cd .xs/worktrees/st1 && CHECK=true "$here/scripts/land" --keep >/dev/null) || fail "steps: step 1 did not land"
+git worktree remove .xs/worktrees/st1 && git branch -q -D st1
+git worktree add -q .xs/worktrees/st2 -b st2 main && echo s2 > .xs/worktrees/st2/s2.txt && git -C .xs/worktrees/st2 add s2.txt && git -C .xs/worktrees/st2 commit -q -m "step 2"
+printf '\n## Done\n\n- Proof: `true`.\n' >> .xs/ledger/tasks/T03-two-steps.md
+out=$(cd .xs/worktrees/st2 && CHECK=true "$here/scripts/land" 2>&1) && fail "land queued a branch no task names"
+grep -q 'no task in progress on st2' <<<"$out" && grep -q 'their branch gone: T03' <<<"$out" || fail "land refused st2 for another reason: $out"
+"$xs" start T03 --branch st2 >/dev/null || fail "xs start did not move T03, whose branch landed and is gone"
+"$xs" start T01 --branch st2 >/dev/null 2>&1 && "$xs" status T01 | grep -q 'branch st2' && fail "xs start moved a done task"
+(cd .xs/worktrees/st2 && CHECK=true "$here/scripts/land" >/dev/null) || fail "land refused st2 once T03 is on it"
+"$xs" status T03 | grep -q '^T03: done' && grep -qE ' T03 landed status=done .*branch=st2' $L || fail "T03 did not land on st2"
 
 # xs close of a task whose branch is all on main: done at once, and its clean worktree goes with the branch
 repo xct

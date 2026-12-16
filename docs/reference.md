@@ -71,7 +71,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `xs status --unlanded` | the tasks closed and not on `main`, and why. |
 | `xs status --since 2026-11-24` | every event since then: the report. |
 | `xs where [--preflight]` | worktrees, branches, tasks and files not on `main`; `--preflight` adds the checks before leaving a team running. In zsh, `where` is a builtin: use `xs where`. |
-| `land [--queue] [--keep] [--dry-run]` | from a worktree: closes the branch's tasks in progress and delivers the branch to the integrator, or to the forge's merge train. `--keep` delivers a step: closes no task, keeps the branch. |
+| `land [--queue] [--keep] [--dry-run]` | from a worktree: closes the branch's tasks in progress and delivers the branch to the integrator, or to the forge's merge train. `--keep` delivers a step: closes no task, keeps the branch. A branch no task names refuses, unless `--no-task`. |
 | `xs integrate` | the integrator; `land` starts it. |
 | `xs sync` | with a forge's merge train: records as landed the closed tasks the forge merged, and as ejected, with the reason, those whose request it holds back (`gh` or `glab`). |
 | `flow [--since D] [--until D] [--prompts N] [--explain]` | the seven core numbers, with their coverage. |
