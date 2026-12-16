@@ -343,6 +343,14 @@ def state_of(evs):
         for k in ("status", "branch", "built", "amended"):
             if e["kv"].get(k):
                 d[k] = e["kv"][k]
+        if e["kind"] == "task.started":
+            d.pop("orphan", None)
+        if e["kind"] == "landed" and e["subj"] == "-":  # landed before its task was closed: the close finds it landed
+            for o in out.values():
+                if o.get("branch") == e["kv"].get("branch") and o.get("status") == "doing":
+                    o["orphan"] = 1
+        if e["kind"] == "task.closed" and d.get("orphan") and d.get("status") == "closed":
+            d["status"] = "done"
     return out
 
 
@@ -861,8 +869,8 @@ def transition(args, kind, status, need_reason=False):
             if current != "blocked":
                 die(f"{tid} is not blocked")
             new = "doing" if state().get(tid, {}).get("branch") else "todo"
-        if kind == "task.closed" and nothing_to_land(state().get(tid, {}).get("branch")):
-            new = "done"  # never started, or its branch is already on main: no integrator would ever land it
+        if kind == "task.closed" and (state().get(tid, {}).get("orphan") or nothing_to_land(state().get(tid, {}).get("branch"))):
+            new = "done"  # never started, its branch is already on main, or the integrator landed it before this close
         if need_reason:
             with open(path, "a") as f:
                 f.write(f"\n{'Dropped' if kind == 'task.dropped' else 'Blocked'}: {args[1]}\n")
