@@ -8,6 +8,7 @@ Every release of XS, newest first. The format follows [Keep a Changelog](https:/
 
 - Design tools ([guide](docs/design-tools.md)): a repo declares its design tool in `AGENTS.md`; the tool works inside the prototype and build tasks, writes `DESIGN.md` on the task branch, and its check runs in `CHECK_CHANGE` on rendered pages, failing only on mechanical findings. A rule of the look is not an invariant: a UI invariant is a rule whose breach harms the user whatever the taste, stated once in `S00`. A finding about the look is `must-fix` only when the check or `DESIGN.md` records it. The tool's commands that ask a person run only where the owner answers. E42, E43.
 - An invariant test covers every case at once, every screen at each width or every record, never one element at a time.
+- The implementer and the reviewer never stash, reset, check out or clean the worktree to see the base: they read it with `git show <base>:<path>` and `git diff`, and the implementer builds it in a worktree of its own under `$TMPDIR`. On jetfisco an implementer of T349 ran `git stash` around a `git log` and stopped on the guard's prompt.
 
 ### Toolset
 

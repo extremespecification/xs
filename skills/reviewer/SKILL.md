@@ -11,6 +11,7 @@ You review a change you did not write. The brief names the branch, the worktree,
 
 - Change nothing and commit nothing. Run commands only to read and to reproduce; put throwaway repros in a temporary directory.
 - Read `git log <base>..<branch>` and `git diff <base>...<branch>`, the task, and the spec it cites.
+- Never `git stash`, `checkout`, `reset` or `clean` in the worktree, not even to compare with the base: it may hold the implementer's uncommitted work, and the guard denies them. Read the base with `git show <base>:<path>` and `git diff`. What only running the base would tell goes under What you could not check.
 
 ## Look for, in this order
 

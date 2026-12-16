@@ -25,6 +25,7 @@ You build one task. The brief names the task, the worktree, the branch, the file
 - Do not create tasks: report leftovers. Do not push or merge.
 - Stop at the end of the task and report. Do not start the next one.
 - A test that also fails on the base branch is not yours: state it, with the evidence.
+- Never `git stash`, `reset --hard`, `checkout -- .` or `clean -f` to see the code without your changes: they hide or throw away uncommitted work, the guard stops on a prompt nobody answers. Read the base with `git show <base>:<path>` or `git diff <base>`; to build or test it, check it out apart: `git worktree add --detach "$TMPDIR/base" <base>`, then `git worktree remove "$TMPDIR/base"`. `git log` and `git show` need no clean tree.
 
 ## When the task changes a UI and a design tool is declared
 
