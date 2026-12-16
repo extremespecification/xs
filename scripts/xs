@@ -1502,6 +1502,19 @@ def sessions_claude(dirs):
     return out
 
 
+def _codex_workdir(recs):
+    """Where a Codex subagent works: the workdir of its newest command. Its cwd is the parent's checkout and its
+    brief comes encrypted, so its commands are the one place that names its worktree."""
+    for r in recs:
+        p = r.get("payload") or {}
+        if r.get("type") == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
+            text = str(p.get("arguments") or p.get("input") or "")
+            for d in reversed(re.findall(r'(?:\\?"workdir\\?"\s*:\s*|\bworkdir\s*:\s*|\bwt\s*=\s*)\\?"(/[^"\\]+)', text)):
+                if os.path.isdir(d):
+                    return d
+    return ""
+
+
 def sessions_codex():
     out = []
     day = dt.date.today()
@@ -1522,8 +1535,14 @@ def sessions_codex():
         full = any(isinstance(v, dict) and (v.get("used_percent") or 0) >= 100 for v in rl.values())
         state = "limit" if full and ev != "task_complete" else {"task_complete": "waiting", "turn_aborted": "waiting",
                                                               "task_started": "working", "error": "error"}.get(ev, "")
-        out.append(dict(tool="codex", id=os.path.basename(f)[:-6], cwd=cwd, at=_utc(recs[0].get("timestamp", "")) if recs else "",
-                        state=state, file=f))
+        src = (first.get("payload") or {}).get("source")
+        sub = isinstance(src, dict) and src.get("subagent")
+        if sub and not (isinstance(sub, dict) and sub.get("thread_spawn")):
+            continue  # Codex's own helpers (the guardian that reviews approvals) are not agents of the factory
+        if sub:
+            cwd = _codex_workdir(recs) or cwd
+        out.append(dict(tool="codex" + ("/subagent" if sub else ""), id=os.path.basename(f)[:-6], cwd=cwd,
+                        at=_utc(recs[0].get("timestamp", "")) if recs else "", state=state, file=f))
     return out
 
 

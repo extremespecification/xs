@@ -416,7 +416,7 @@ assert "T06" in o["backlog"]["doing_idle"] or any(a["task"] == "T06" for a in o[
 ' || fail "xs overview --json lacks the integrator, the agent or the task"
 [ "$(git -C .xs/ledger rev-parse HEAD)" = "$before" ] || fail "xs overview wrote to the ledger"
 # the watchdog: each tool's own session files say what its agent does, read from a fake home, nothing written
-fh="$t/fakehome" && w1="$t/wt-claude" && w2="$t/wt-codex" && w3="$t/wt-gemini" && w4="$t/wt-devin" && mkdir -p "$w1" "$w2" "$w3" "$w4"
+fh="$t/fakehome" && w1="$t/wt-claude" && w2="$t/wt-codex" && w3="$t/wt-gemini" && w4="$t/wt-devin" && w5="$t/wt-codexsub" && mkdir -p "$w1" "$w2" "$w3" "$w4" "$w5"
 HOME="$fh" python3 - "$xs" "$t" <<'PY' || fail "the watchdog misread a tool's sessions"
 import datetime as dt, json, os, re, runpy, sqlite3, sys, time
 xs, t = sys.argv[1:]
@@ -439,6 +439,15 @@ json.dump({"agentType": "implementer"}, open(sub + ".meta.json", "w"))
 d = now.strftime("%Y/%m/%d")
 jl(f"{home}/.codex/sessions/{d}/rollout-x.jsonl", [{"timestamp": iso(30), "type": "session_meta", "payload": {"cwd": w2}},
                                                   {"timestamp": iso(20), "type": "event_msg", "payload": {"type": "task_complete"}}])
+# a Codex subagent: cwd its parent's checkout, brief encrypted, its commands name its worktree; Codex's guardian is no agent
+w5 = os.path.realpath(f"{t}/wt-codexsub")
+call = lambda wd: {"timestamp": iso(3), "type": "response_item", "payload": {"type": "function_call", "name": "exec",
+                   "arguments": json.dumps({"code": f'const wt="{wd}";', "workdir": wd})}}
+jl(f"{home}/.codex/sessions/{d}/rollout-s.jsonl", [{"timestamp": iso(10), "type": "session_meta", "payload": {"cwd": main,
+     "source": {"subagent": {"thread_spawn": {"parent_thread_id": "p", "depth": 1, "agent_path": "/root/a"}}}}},
+     call(w1), call(w5), {"timestamp": iso(2), "type": "event_msg", "payload": {"type": "task_started"}}])
+jl(f"{home}/.codex/sessions/{d}/rollout-g.jsonl", [{"timestamp": iso(1), "type": "session_meta", "payload": {"cwd": w5,
+     "source": {"subagent": {"other": "guardian"}}}}, {"timestamp": iso(1), "type": "event_msg", "payload": {"type": "task_started"}}])
 os.makedirs(f"{home}/.gemini/tmp/g/chats")
 open(f"{home}/.gemini/tmp/g/.project_root", "w").write(w3)
 json.dump({"sessionId": "g1", "lastUpdated": iso(5), "messages": [{"type": "user"}, {"type": "gemini"}]},
@@ -450,9 +459,11 @@ con.executescript("create table sessions (id text, working_directory text, last_
 con.execute("insert into sessions values ('d1', ?, ?)", (w4, int(time.time()) - 120))
 con.execute("insert into message_nodes values ('d1', 1, ?, ?)", (json.dumps({"role": "tool"}), int(time.time()) - 120))
 con.commit(); con.close()
-s = g["sessions_in"]([w1, w2, w3, w4])
+s = g["sessions_in"]([w1, w2, w3, w4, w5])
 got = {w: (x[0]["tool"], x[0]["state"]) if x else None for w, x in s.items()}
-assert got == {w1: ("claude/subagent", "working"), w2: ("codex", "waiting"), w3: ("gemini", "waiting"), w4: ("devin", "working")}, got
+assert got == {w1: ("claude/subagent", "working"), w2: ("codex", "waiting"), w3: ("gemini", "waiting"), w4: ("devin", "working"),
+               w5: ("codex/subagent", "working")}, got
+assert len(s[w5]) == 1 and len(s[w1]) == 1, (s[w5], s[w1])  # the newest command's worktree, and no guardian
 assert s[w1][0]["at"] == iso(80)[:19] + "Z", s[w1][0]  # an attachment is no activity of the model
 L = g["liveness"]
 assert L(s[w1], True, "", "", now)[0] == "stalled"   # mid-turn, its parent runs, 80 minutes without a record
