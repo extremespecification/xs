@@ -28,7 +28,7 @@ HELP = [
         ("xs start T12 --branch t12-slug", "Claim T12 and create its worktree from main."),
         ("xs start T12 --branch b --run implementer",
          "Claim T12, then launch the \"Agent implementer:\" command of AGENTS.md in the worktree."),
-        ("xs close T12", "Close T12 once its Done section holds the proof. It becomes done when it lands."),
+        ("xs close T12 [--yes]", "Close T12, with nothing to land, once its Done section holds the proof; land closes the tasks of its branch. On a branch with work not on main it asks first."),
         ("xs answer T12 [\"answer\"]",
          "Close a decision task. With an answer, write it in the Done section first."),
         ("xs block T12 \"reason\"", "Mark T12 as blocked."),
@@ -857,11 +857,85 @@ def nothing_to_land(branch):
     return not any(l.startswith("+") for l in git("cherry", os.environ.get("MAIN", "main"), branch).splitlines())
 
 
+def unlanded(branch):
+    """The commits of an existing branch that main lacks, by patch (a cherry-pick by the integrator counts as landed)."""
+    if not branch or not git("rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False):
+        return 0
+    return sum(l.startswith("+") for l in git("cherry", os.environ.get("MAIN", "main"), branch).splitlines())
+
+
+def confirm_close(tid, branch, n):
+    """xs close on a branch with work not on main: land closes and delivers in one step, so ask before closing alone."""
+    msg = (f"{tid}: {branch} has {n} commit(s) not on {os.environ.get('MAIN', 'main')}. land, in its worktree, closes "
+           f"the task and delivers the branch in one step; xs close alone leaves it waiting for a land.")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        die(f"{msg} Run land, or xs close {tid} --yes to close it anyway")
+    print(msg)
+    if input("Close it anyway? [y/N] ").strip().lower() not in ("y", "yes"):
+        die("not closed")
+
+
+def tidy_closed(tid, branch):
+    """A task done at its close: its worktree under .xs/worktrees goes, with its branch, when it is clean and every
+    commit of it is on main. Never the worktree the command runs in, never one with uncommitted work."""
+    wt = worktree_of(branch) if branch else ""
+    if not wt or not os.path.isdir(wt) or unlanded(branch):
+        return
+    here = os.path.realpath(os.environ.get("PWD", os.getcwd()))
+    if here == os.path.realpath(wt) or here.startswith(os.path.realpath(wt) + os.sep):
+        print(f"kept {rel_main(wt)}: you are in it; git worktree remove {rel_main(wt)} once you leave")
+        return
+    if subprocess.run(["git", "-C", wt, "status", "--porcelain"], capture_output=True, text=True).stdout:
+        print(f"kept {rel_main(wt)}: it has uncommitted changes")
+        return
+    if subprocess.run(["git", "worktree", "remove", wt], cwd=main_wt(), capture_output=True).returncode == 0:
+        subprocess.run(["git", "branch", "-D", branch], cwd=main_wt(), capture_output=True)
+        print(f"removed {rel_main(wt)} and {branch}: all of it is on main")
+
+
+def rel_main(path):
+    return os.path.relpath(path, main_wt())
+
+
+def close_branch(args):
+    """xs close --branch B [--check]: what land runs before it queues B. Close every task in progress on B that has its
+    Done section, so the integrator finds it closed when B lands; one without stays in progress (a landing midway, the
+    next task of a chain). --check prints the tasks it would close and closes none."""
+    check = "--check" in args
+    args = [a for a in args if a != "--check"]
+    branch = opt(args, "--branch")
+    if not branch:
+        die("usage: xs close --branch <branch> [--check]")
+    tids, kept = [], []
+    for t in sorted((t for t, d in state().items() if re.match(r"T\d+$", t) and d.get("branch") == branch
+                     and d.get("status") in ("doing", "blocked")), key=lambda t: int(t[1:])):
+        p = find(t)
+        done = re.search(r"^## Done[ \t]*$", open(p).read(), re.M) and get(p, "type") != "decision"
+        (tids if done else kept).append(t)
+    if check:
+        print(" ".join(tids))
+        return
+    for t in kept:
+        print(f"{t} stays {status_of(t)}: no Done section, so this land is a step of it, not its close")
+    for t in tids:
+        transition([t, "--yes"], "task.closed", "closed")
+
+
 def transition(args, kind, status, need_reason=False):
+    yes = kind == "task.closed" and "--yes" in args
+    args = [a for a in args if a != "--yes"] if kind == "task.closed" else args
+    if kind == "task.closed" and "--branch" in args:
+        return close_branch(args)
     if len(args) != (2 if need_reason else 1):
-        die(f"usage: xs {sys.argv[1]} T12" + (' "reason"' if need_reason else ""))
+        die(f"usage: xs {sys.argv[1]} T12" + (" [--yes]" if kind == "task.closed" else "") + (' "reason"' if need_reason else ""))
     tid = args[0]
     path = find(tid)
+    d = state().get(tid, {})
+    if kind == "task.closed" and not yes and d.get("status") in ("doing", "blocked", "todo") \
+            and not landed_whole(d.get("branch"), d.get("orphan")):
+        n = unlanded(d.get("branch"))
+        if n:
+            confirm_close(tid, state()[tid]["branch"], n)
 
     def prepare():
         current, new = status_of(tid), status
@@ -888,6 +962,8 @@ def transition(args, kind, status, need_reason=False):
         return [line], files, f"xs: {kind.split('.')[1]} {tid}", new
     new = txn(prepare)
     print(f"{tid} {new}" + (": it is done once the integrator lands its branch" if new == "closed" else ""))
+    if kind == "task.closed" and new == "done":
+        tidy_closed(tid, state().get(tid, {}).get("branch"))
 
 
 def cmd_answer(args):
@@ -1760,6 +1836,9 @@ def overview_data(hours=24):
     for a in adrs:
         adr_c[a["status"] or "none"] = adr_c.get(a["status"] or "none", 0) + 1
     proposed = [dict(id=a["id"], title=a["title"], date=a["date"]) for a in adrs if a["status"] == "proposed"][::-1]
+    # in progress, and its branch landed under - with nothing since: the work is on main, the close never came
+    unclosed = sorted((t for t, d in state().items() if re.match(r"T\d+$", t) and d.get("status") in ("doing", "blocked")
+                       and landed_whole(d.get("branch"), d.get("orphan"))), key=lambda t: int(t[1:]))
     doing, limit = wip()
     return dict(repo=os.path.basename(os.getcwd()), at=nowt.strftime("%Y-%m-%dT%H:%M:%SZ"), hours=hours,
                 main=dict(branch=main, head=head[0], subject=head[1], at=head[2]),
@@ -1770,7 +1849,7 @@ def overview_data(hours=24):
                              closed_today=sum(bool(t["closed"]) and day(t["closed"]) == today for t in ts.values()),
                              doing_idle=doing_idle, p1=[dict(id=t["id"], status=t["status"], title=t["title"]) for t in p1]),
                 recent=recent, adrs=dict(total=len(adrs), counts=adr_c),
-                owner=dict(questions=questions, adrs=proposed, memory=memory,
+                owner=dict(questions=questions, adrs=proposed, memory=memory, unclosed=unclosed,
                            agents=[dict(worktree=a["worktree"], branch=a["branch"], task=a["task"], state=a["liveness"],
                                         since=a["liveness_since"]) for a in active if a["liveness"] in ("waiting", "stalled", "gone", "limit")]))
 
@@ -1824,7 +1903,8 @@ def overview_rows(o):
                LIVENESS_STYLE.get(x["state"], ""))] for x in o["owner"].get("agents", [])] + \
             [[(x["id"], "bold"), (x["title"], "")] for x in q] + \
             [[(x["id"], "yellow bold"), (x["title"], "")] for x in pa] + \
-            [[(x["id"], "bold"), (f"{x['status']} {x['kind']} to {x['to']}", STATUS_STYLE.get(x["status"], ""))] for x in mem] \
+            [[(x["id"], "bold"), (f"{x['status']} {x['kind']} to {x['to']}", STATUS_STYLE.get(x["status"], ""))] for x in mem] + \
+            [[(t, "bold"), (f"on main, never closed · xs close {t}", "yellow")] for t in o["owner"].get("unclosed", [])] \
         or [[("nothing waits for you", "green")]]
     arows = []
     for a in o["active"]:
@@ -1860,7 +1940,7 @@ def overview_rows(o):
         p1=("Open p1", f"{b['open_by_priority'].get('p1', 0)}, newest first", prows),
         integrator=("Integrator", "", irows),
         backlog=("Backlog", "", brows),
-        owner=("Waiting for you", str(len(q) + len(pa) + len(mem)) if q or pa or mem else "", orows),
+        owner=("Waiting for you", str(n_owner) if (n_owner := len(q) + len(pa) + len(mem) + len(o["owner"].get("unclosed", []))) else "", orows),
         active=("Active now", ", ".join(f"{n} {k}" for k in ("working", "waiting", "limit", "stalled", "gone", "quiet")
                                         if (n := sum(a.get("liveness") == k for a in o["active"]))) or f"{live} running"
                 + f" · {len(o['active'])} worktrees in {o['hours']}h", arows),

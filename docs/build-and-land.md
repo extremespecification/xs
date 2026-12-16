@@ -60,9 +60,9 @@ A discovered task with a signal becomes a `decision` task for the owner of the a
 
 ## Land
 
-### Close the task first
+### Write the Done section
 
-Before delivering, the implementer writes the Done section in `.xs/ledger/tasks/T42-export-endpoint-streams-csv.md` and runs `xs close T42`, which records `task.closed` in the ledger with the task file. The commits on the branch hold only the work.
+Before delivering, the implementer writes the Done section in `.xs/ledger/tasks/T42-export-endpoint-streams-csv.md`. `land` closes the task when it delivers the branch: it records `task.closed` before it queues, so the integrator always finds the task closed and records `landed` for it. The commits on the branch hold only the work.
 
 ```markdown
 ## Done
@@ -71,10 +71,7 @@ Before delivering, the implementer writes the Done section in `.xs/ledger/tasks/
 - Checked by hand: the file opens in Excel 16 with accents intact. Not checked: Numbers on macOS.
 ```
 
-```
-$ xs close T42
-T42 closed: it is done once the integrator lands its branch
-```
+`xs close T42` closes a task with nothing to land: `done` at once, and its worktree and branch go when they are clean and all on `main`. On a branch with work not on `main` it asks first, and refuses without a terminal unless `--yes`: a close apart from `land` is how a branch landed before its task was closed, under no task.
 
 ### Deliver the branch
 
@@ -84,7 +81,7 @@ The lead verifies the [merge gate](../PROTOCOL.md#gate), then runs `land` in the
 land
 ```
 
-`land` delivers the branch to the integrator. It refuses when the branch has uncommitted or untracked files, when it has nothing `main` lacks, when it runs on `main` or on the ledger, and when `CHECK_CHANGE` fails on the branch as it is. It does not ask you to rebase. The integrator (`xs integrate`, one per repository) works in rounds, in a worktree of its own:
+`land` closes each task in progress on the branch that has its Done section (one without stays in progress: the branch lands midway, as in a chain) and delivers the branch to the integrator. It refuses when the branch has uncommitted or untracked files, when it has nothing `main` lacks, when it runs on `main` or on the ledger, and when `CHECK_CHANGE` fails on the branch as it is. It does not ask you to rebase. The integrator (`xs integrate`, one per repository) works in rounds, in a worktree of its own:
 
 1. **Rebase.** It puts every queued branch, in order, on top of `main`, at the commit `land` recorded in the queue (the branch's tip when `land` ran), and ejects a branch that conflicts. A branch whose ref moved or was deleted after `land` is ejected as `moved`: what it points to now passed no check. The pin holds while agents cannot write `xs-queue` and `xs-integrate.lock` in the git directory. The boundary is an OS sandbox that denies every write to `xs-queue` and `xs-integrate.lock` in the git directory to the sessions that must not deliver: implementers, reviewers, conversations, every subagent (Claude Code's sandbox can). `land` and the integrator write both, so they run outside that sandbox: in the lead's session, or as a person or a service; the `guard` hook catches an ordinary edit of them, not a deliberate one. A branch deleted after `land` is ejected the same way, with or without a pinned commit.
 2. **Gate.** It runs `CHECK_GATE` once on the round.
@@ -93,7 +90,7 @@ land
 
 An ejection records `land.ejected` with its reason; the task stays `closed`, its branch stays as it was, and `xs status` and `xs where` show why. A `moved` branch is reset to the commit `land` delivered, `git branch -f <branch> <commit>` as the reason prints it, or reviewed again; then it is delivered again.
 
-`land` waits for the outcome; `land --queue` returns at once and starts an integrator if none runs, so that the agent goes on with its next task. With tens of agents, deliver with `--queue`: the gate then runs once per round, not once per branch. `land --dry-run` runs the refusals and `CHECK_CHANGE`, prints what would be queued, and stops: nothing is queued and `main` does not move.
+`land` waits for the outcome; `land --queue` returns at once and starts an integrator if none runs, so that the agent goes on with its next task. With tens of agents, deliver with `--queue`: the gate then runs once per round, not once per branch. `land --dry-run` runs the refusals and `CHECK_CHANGE`, prints which tasks it would close and what would be queued, and stops: nothing is queued and `main` does not move.
 
 The three checks, named by what they guarantee, not by how long they take:
 

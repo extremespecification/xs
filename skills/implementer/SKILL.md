@@ -21,7 +21,7 @@ You build one task. The brief names the task, the worktree, the branch, the file
 - Ship with every fix a test that fails without it. Revert the fix once and confirm that the test fails.
 - Run what you built: the browser at the target width and in both themes, the built app, or a real sample.
 - Run formatters on the files you changed only.
-- Commit on your branch with explicit paths: `git commit -m "<message>" -- <paths>`. When the Done when holds, write the Done section in the task file (`.xs/ledger/tasks/T<nn>-*.md`) and run `xs close <id>`: xs records it in the ledger, and your commits hold only the work. Never change a task's state otherwise.
+- Commit on your branch with explicit paths: `git commit -m "<message>" -- <paths>`. When the Done when holds, write the Done section in the task file (`.xs/ledger/tasks/T<nn>-*.md`): `land` closes the task when it delivers the branch, so the integrator always finds it closed. Do not run `xs close` on a branch with work not on main: it refuses without `--yes`. Your commits hold only the work. Never change a task's state otherwise.
 - Do not create tasks: report leftovers. Do not push or merge.
 - Stop at the end of the task and report. Do not start the next one.
 - A test that also fails on the base branch is not yours: state it, with the evidence.

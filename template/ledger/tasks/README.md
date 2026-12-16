@@ -28,7 +28,7 @@ after: T41            # optional: the tasks, comma-separated, that must be done 
     A `todo` with `after:` waits: `xs next` leaves it out and `xs start` refuses it until each task it names is `done` or `dropped`, or is `doing` or `closed` on the branch the task starts on: the chain it continues.
   - `doing`: in progress on a branch. Only the coordinator sets it, with `xs start <id> --branch <branch>`, which also creates the worktree from `main`.
   - `blocked`: cannot proceed; `xs block <id> "reason"` writes the cause in one line, including an external party it waits for. Save partial work as `T<nn>-<slug>.patch` next to the task file.
-  - `closed`: the worker finished; the Done section holds the proof. The code is not yet on `main`. A task with no branch, or whose branch is already on `main`, has nothing to land: `xs close` makes it `done`.
+  - `closed`: the worker finished; the Done section holds the proof. The code is not yet on `main`. A task with no branch, or whose branch is already on `main`, has nothing to land: `xs close` makes it `done`, and removes its worktree and branch when they are clean and all on `main`.
   - `done`: on `main`: the integrator recorded `landed`. A decision task is `done` when the owner answers it.
   - `dropped`: will not be done; `xs drop <id> "why"` writes why, or names the task that took the work over.
 - `priority`:
@@ -52,12 +52,12 @@ Cite the doc or the code for every fact; mark each guess `[ASSUMPTION]`. A task 
 
 ## Closing
 
-Close a task with `xs close <id>` once its **Done** section, written in this file, holds:
+A task is closed once its **Done** section, written in this file, holds the items below. `land` closes each task in progress on its branch that has a Done section, before it queues the branch: close and delivery are one step. `xs close <id>` closes a task with nothing to land; on a branch with work not on `main` it asks first, and without a terminal it refuses unless `--yes`. The Done section holds:
 
 - the command that proves it, by test name rather than file path (`node --test --test-name-pattern "vault seals"`), since files move;
 - what was looked at by hand, if anything, and what was not checked.
 
-`xs close` refuses a task without a Done section, and one whose `type` or `priority` is outside the lists above or that holds a `status:` line. The task is then `closed`; it is `done` when the integrator lands its branch, and the `landed` event names the commit on `main`. Update the line of any doc that listed it as a limit. Never delete a task file: done ones stay as history.
+Both refuse a task without a Done section, and one whose `type` or `priority` is outside the lists above or that holds a `status:` line. The task is then `closed`; it is `done` when the integrator lands its branch, and the `landed` event names the commit on `main`. Update the line of any doc that listed it as a limit. Never delete a task file: done ones stay as history.
 
 Task status lives in the ledger and nowhere else: not in memory files, not in a README list. Point to `xs status` instead.
 

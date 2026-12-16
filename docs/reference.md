@@ -21,7 +21,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `xs ask [--priority …] [--spec …] "question"` | files a decision task for the owner. |
 | `xs next` | the tasks ready to start, p1 first, and the WIP in use. |
 | `xs start T12 --branch b [--run AGENT [--brief FILE]]` | claims T12 and creates the worktree `.xs/worktrees/b` from `main`; `--run` launches the agent `AGENTS.md` declares there, the brief on its input. |
-| `xs close T12` | the worker closes T12 once its Done section holds the proof; it is `done` when it lands. |
+| `xs close T12 [--yes]` | closes T12 once its Done section holds the proof: `done` at once when it has nothing to land, and its clean worktree and branch go. On a branch with work not on main it asks first (refuses without a terminal, unless `--yes`): `land` closes the task and delivers in one step. |
 | `xs answer T12 ["answer"]` | the owner answers a decision task and closes it. |
 | `xs block T12 "reason"`, `xs unblock T12`, `xs drop T12 "why"` | set a task aside, bring it back, abandon it. |
 | `xs review T12`, `xs reviewed T12 approve\|changes [--must-fix N]` | open a review round and record its verdict. |

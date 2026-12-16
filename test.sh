@@ -8,7 +8,7 @@ if [ -z "${XS_TEST_SNAPSHOT:-}" ]; then
   snap=$(mktemp -d); trap 'rm -rf "$snap"' EXIT
   (cd "$here" && tar --exclude=.git -cf - .) | tar -xf - -C "$snap"
   git -C "$snap" init -q -b main  # the guard self-test reads the branch of the repo that holds it
-  XS_TEST_SNAPSHOT=1 bash "$snap/test.sh"; exit
+  cd "$snap" && XS_TEST_SNAPSHOT=1 bash "$snap/test.sh"; exit  # from inside it: the guard self-test reads the branch of its cwd
 fi
 # the caller's settings would steer the throwaway repos: an agent session runs with XS_NO_PUSH=1, and land with
 # CHECK_GATE="bash test.sh" hands it to the lands below, which would run this file again in their repos
@@ -158,7 +158,7 @@ sed -i.bak 's/^priority: p9/priority: p1\nstatus: done/' "$task" && rm "$task.ba
 "$xs" close T01 >/dev/null 2>&1 && fail "xs close took a status line written by hand"
 sed -i.bak '/^status: done$/d' "$task" && rm "$task.bak"
 git add a.txt && git commit -q -m "T01 done" -- a.txt
-"$xs" close T01 >/dev/null || fail "xs close refused a task with its proof"
+"$xs" close T01 --yes >/dev/null || fail "xs close refused a task with its proof"
 "$xs" status T01 | grep -q '^T01: closed, branch t01' || fail "a closed task is not closed"
 CHECK=true "$here/scripts/land" >/dev/null || fail "land refused T01"
 cd "$t/xsr"
@@ -286,7 +286,7 @@ git commit -q -m "L01" -- AGENTS.md
 grep -q 'learning.recalled' $L && fail "a recall reached the ledger"
 "$xs" file "Change a" >/dev/null && "$xs" start T04 --branch t04 >/dev/null
 cd .xs/worktrees/t04 && echo changed > a.txt
-printf '\n## Done\n\n- Proof: `true`.\n' >> "$t/xsr/.xs/ledger/tasks/T04-change-a.md" && "$xs" close T04 >/dev/null
+printf '\n## Done\n\n- Proof: `true`.\n' >> "$t/xsr/.xs/ledger/tasks/T04-change-a.md" && "$xs" close T04 --yes >/dev/null
 git add a.txt && git commit -q -m "T04" -- a.txt
 CHECK=true "$here/scripts/land" >/dev/null || fail "land refused T04"
 cd "$t/xsr"
@@ -597,7 +597,7 @@ unset CHECK_GATE
 # an ejected task stays closed, and where says why
 "$xs" file "Red task" >/dev/null && "$xs" start T02 --branch r1 >/dev/null
 (cd .xs/worktrees/r1 && printf '\n## Done\n\n- Proof: none.\n' >> "$t/q/.xs/ledger/tasks/T02-red-task.md" && echo a > red.txt && git add red.txt && git commit -q -m red &&
-  "$xs" close T02 >/dev/null && CHECK_GATE='! test -f red.txt' "$here/scripts/land" >/dev/null 2>&1) && fail "a red branch landed"
+  "$xs" close T02 --yes >/dev/null && CHECK_GATE='! test -f red.txt' "$here/scripts/land" >/dev/null 2>&1) && fail "a red branch landed"
 out=$("$here/scripts/where"); grep -q "T02 closed on r1: ejected, red" <<<"$out" || fail "where did not show the ejected task: $out $(tail -5 .xs/ledger/EVENTS.log)"
 git worktree add -q .xs/worktrees/u1 -b u1 && (cd .xs/worktrees/u1 && echo a > u1.txt && git add u1.txt && git commit -q -m u1 &&
   CHECK_GATE="echo x >> $t/q/.xs/ledger/EVENTS.log" "$here/scripts/land" >/dev/null 2>&1) || fail "a ledger that failed after main moved stopped land"
@@ -622,7 +622,7 @@ git init -q --bare -b main "$t/fs-origin.git" && git remote add origin "$t/fs-or
 "$xs" file "Forge merged" >/dev/null && "$xs" file "Forge waiting" >/dev/null
 for n in 1 2; do
   "$xs" start T0$n --branch fs$n >/dev/null && (cd .xs/worktrees/fs$n && echo $n > f$n.txt && git add f$n.txt && git commit -q -m "f$n") || fail "setup of xs sync"
-  printf '\n## Done\n\n- Proof: `true`.\n' >> "$(ls .xs/ledger/tasks/T0$n-*.md)" && "$xs" close T0$n >/dev/null || fail "setup of xs sync: close"
+  printf '\n## Done\n\n- Proof: `true`.\n' >> "$(ls .xs/ledger/tasks/T0$n-*.md)" && "$xs" close T0$n --yes >/dev/null || fail "setup of xs sync: close"
 done
 git clone -q "$t/fs-origin.git" "$t/fs-clone" && (cd "$t/fs-clone" && git fetch -q "$t/forgesync" fs1 &&
   git -c user.name=forge -c user.email=forge@example.com -c commit.gpgsign=false cherry-pick FETCH_HEAD >/dev/null && git push -q origin main) || fail "setup of xs sync: the forge's rebase merge"
@@ -738,8 +738,52 @@ echo "2026-11-22T00:00:00Z project/lbc - landed on=main commit=abc1234 branch=lb
 git -C .xs/ledger commit -q -m "land under -" -- EVENTS.log
 echo w > .xs/worktrees/lbc2/d.txt && git -C .xs/worktrees/lbc2 add d.txt && GIT_COMMITTER_DATE="2026-11-23T00:00:00Z" git -C .xs/worktrees/lbc2 commit -q -m "step 2"
 printf '\n## Done\n\n- Proof: by hand.\n' >> .xs/ledger/tasks/T02-keeps-going.md
-(cd .xs/worktrees/lbc2 && "$xs" close T02 >/dev/null) || fail "xs close refused T02"
+(cd .xs/worktrees/lbc2 && "$xs" close T02 --yes >/dev/null) || fail "xs close refused T02"
 "$xs" status T02 | grep -q '^T02: closed' || fail "a task with commits after the - landing was marked done"
+# a task left doing after a - landing with nothing since waits for the owner in overview
+"$xs" file "Never closed" >/dev/null && "$xs" start T03 --branch lbc3 >/dev/null || fail "lbc: xs start T03 failed"
+echo "2026-11-22T00:00:00Z project/lbc - landed on=main commit=abc1234 branch=lbc3 by=land" >> .xs/ledger/EVENTS.log
+git -C .xs/ledger commit -q -m "land under -" -- EVENTS.log
+git worktree remove .xs/worktrees/lbc3 && git branch -q -D lbc3
+"$xs" overview --json | python3 -c 'import json,sys; o=json.load(sys.stdin); assert o["owner"]["unclosed"] == ["T03"], o["owner"]' \
+  || fail "xs overview did not flag a task on main never closed"
+"$xs" overview | grep -q 'T03 *on main, never closed' || fail "xs overview did not print the task on main never closed"
+
+# land closes the tasks of its branch that have their Done section, before it queues: close and deliver are one step
+repo lcl
+echo seed > a.txt && git add a.txt && git commit -q -m seed
+"$xs" file "Ready" >/dev/null && "$xs" start T01 --branch lc1 >/dev/null && "$xs" file "Midway" >/dev/null || fail "lcl: setup"
+"$xs" start T02 --branch lc1 >/dev/null || fail "lcl: a second task on the same branch did not start"
+printf '\n## Done\n\n- Proof: `true`.\n' >> .xs/ledger/tasks/T01-ready.md
+echo y > .xs/worktrees/lc1/b.txt && git -C .xs/worktrees/lc1 add b.txt && git -C .xs/worktrees/lc1 commit -q -m "T01 work"
+# xs close alone on a branch with work not on main: refused without a terminal, closed with --yes
+out=$(cd .xs/worktrees/lc1 && "$xs" close T01 2>&1 </dev/null) && fail "xs close closed a task with work not on main without asking"
+grep -q 'not on main' <<<"$out" && grep -q -- '--yes' <<<"$out" || fail "xs close refused for another reason: $out"
+"$xs" status T01 | grep -q '^T01: doing' || fail "a refused xs close changed the task"
+out=$(cd .xs/worktrees/lc1 && CHECK=true "$here/scripts/land" --dry-run 2>&1) || fail "land --dry-run refused: $out"
+grep -q 'would close T01 and queue lc1' <<<"$out" || fail "land --dry-run did not say which tasks it closes: $out"
+"$xs" status T01 | grep -q '^T01: doing' || fail "land --dry-run closed a task"
+out=$(cd .xs/worktrees/lc1 && CHECK=true "$here/scripts/land" 2>&1) || fail "land failed: $out"
+"$xs" status T01 | grep -q '^T01: done' || fail "land did not close and land T01: $(tail -4 .xs/ledger/EVENTS.log)"
+grep -qE ' T01 task.closed status=closed .*' $L && grep -qE ' T01 landed status=done .*branch=lc1' $L || fail "land did not close T01 before the integrator landed it"
+grep -qE ' - landed .*branch=lc1' $L && fail "the integrator landed lc1 under - though land closed its task"
+"$xs" status T02 | grep -q '^T02: doing' && grep -q 'T02 stays doing' <<<"$out" || fail "land closed a task without its Done section, or said nothing: $out"
+
+# xs close of a task whose branch is all on main: done at once, and its clean worktree goes with the branch
+repo xct
+echo seed > a.txt && git add a.txt && git commit -q -m seed
+"$xs" file "Nothing new" >/dev/null && "$xs" start T01 --branch xc1 >/dev/null || fail "xct: setup"
+printf '\n## Done\n\n- Proof: by hand.\n' >> .xs/ledger/tasks/T01-nothing-new.md
+out=$("$xs" close T01) || fail "xs close refused a task with nothing to land: $out"
+"$xs" status T01 | grep -q '^T01: done' || fail "a task with nothing to land is not done at its close"
+[ ! -d .xs/worktrees/xc1 ] && ! git rev-parse -q --verify refs/heads/xc1 >/dev/null || fail "xs close left the clean worktree of a done task: $out"
+# one with uncommitted work stays, and so does the one the close runs in
+"$xs" file "Dirty" >/dev/null && "$xs" start T02 --branch xc2 >/dev/null && echo z > .xs/worktrees/xc2/u.txt
+printf '\n## Done\n\n- Proof: by hand.\n' >> .xs/ledger/tasks/T02-dirty.md
+out=$("$xs" close T02) && grep -q 'kept .*xc2: it has uncommitted changes' <<<"$out" && [ -d .xs/worktrees/xc2 ] || fail "xs close removed a worktree with uncommitted work: $out"
+"$xs" file "Here" >/dev/null && "$xs" start T03 --branch xc3 >/dev/null
+printf '\n## Done\n\n- Proof: by hand.\n' >> .xs/ledger/tasks/T03-here.md
+out=$(cd .xs/worktrees/xc3 && "$xs" close T03) && grep -q 'kept .*xc3: you are in it' <<<"$out" && [ -d .xs/worktrees/xc3 ] || fail "xs close removed the worktree it runs in: $out"
 
 # xs migrate moves a tracker kept on main to the ledger, once, with migrated events where a file disagreed with its events
 repo mig
