@@ -15,7 +15,7 @@ You build one task. The brief names the task, the worktree, the branch, the file
 
 ## Rules
 
-- Work only in the worktree named in the brief. Run every command there. Never modify, stage or commit anything outside it, except the Done section of your task's file in `.xs/ledger/tasks/`, which `xs close` commits.
+- Work only in the worktree named in the brief. Run every command there. Never modify, stage or commit anything outside it, except the Done section of your task's file in `.xs/ledger/tasks/`, which `land` commits when it closes the task.
 - Never weaken or delete an invariant test.
 - Reuse existing components and modules. A new one needs a reason in your report.
 - Ship with every fix a test that fails without it. Revert the fix once and confirm that the test fails.

@@ -2,7 +2,7 @@
 # land: deliver this worktree's branch to the integrator, which brings it onto main (xs integrate).
 #   land           from a worktree on its own branch: wait for the outcome (landed, or ejected and why)
 #   land --queue   return at once: the worker goes on writing code while the integrator lands the branch
-#   land --keep    keep the worktree and the branch afterwards, moved to what landed (the next task of a chain)
+#   land --keep    deliver a step: close no task, keep the worktree and the branch, moved to what landed (a chain)
 #   with "- Merge train: github|gitlab" in AGENTS.md (or LAND_FORGE), push and queue in the forge's merge queue or train
 #   land --dry-run run the refusals and CHECK_CHANGE, print what would be queued; queue nothing, move nothing
 # Here, on the branch as it is, with no rebase: the refusals below, then CHECK_CHANGE (default: make check-change if the Makefile has it), what
@@ -10,7 +10,8 @@
 # (default: make check; CHECK is its old name) once per round. MAIN=<branch> lands somewhere other than main.
 # The state of tasks, specs and ADRs is not on the branch: it lives in the ledger (xs-ledger), written by xs.
 # Before it queues, land closes every task in progress on the branch (xs close --branch): close and deliver are one
-# step, so the integrator always finds them closed. A task without its Done section stays in progress: a landing midway.
+# step, so the integrator always finds them closed. A task without its Done section refuses the land. land --keep
+# delivers a step of a task (a chain, a task in several landings) and closes nothing.
 # The integrator, after the gate, records one landed event per task the branch closed, in the ledger; on main it
 # commits only the code, and the marks of the memory entries whose anchor the round changed (xs stale).
 # The queue entry pins the branch's tip: a branch whose ref moved after land (a raw write of refs/heads/<it>) is
@@ -34,13 +35,14 @@ n=$(git rev-list --count "$main..HEAD")
 
 xs="$(dirname "$0")/xs"
 cd "$(git rev-parse --show-toplevel)"
-tasks=$("$xs" close --branch "$branch" --check) || die "xs could not read the tasks of $branch: nothing queued"
+tasks=''
+[ "$keep" = keep ] || tasks=$("$xs" close --branch "$branch" --check) || die "nothing queued"
 if [ -n "$change" ]; then
   echo "land: $change"
   bash -c "$change" || die "CHECK_CHANGE is red on $branch: nothing queued"
 fi
 [ -z "$dry" ] || { echo "land: dry run, would ${tasks:+close $tasks and }queue $branch for $main ($n commit(s)):"; git log --oneline "$main..HEAD"; exit 0; }
-"$xs" close --branch "$branch" || die "closing the tasks of $branch failed: nothing queued"
+[ "$keep" = keep ] || "$xs" close --branch "$branch" || die "closing the tasks of $branch failed: nothing queued"
 # With a forge, its merge train lands the branch: "Merge train: github|gitlab" in AGENTS.md, or LAND_FORGE.
 # ponytail: the forge records the merge; the ledger's landed event waits for a sync from the forge (not written here)
 forge=${LAND_FORGE:-$( [ -f AGENTS.md ] && grep -oE '^- Merge train:[[:space:]]*(github|gitlab)' AGENTS.md | grep -oE '(github|gitlab)$' || true)}

@@ -898,9 +898,10 @@ def rel_main(path):
 
 
 def close_branch(args):
-    """xs close --branch B [--check]: what land runs before it queues B. Close every task in progress on B that has its
-    Done section, so the integrator finds it closed when B lands; one without stays in progress (a landing midway, the
-    next task of a chain). --check prints the tasks it would close and closes none."""
+    """xs close --branch B [--check]: what land, without --keep, runs before it queues B. Close every task in progress
+    on B, so the integrator finds it closed when B lands. A Done section is not the end of a task (it may tell a step),
+    so the choice is land's: --keep lands a step and closes nothing, land alone closes. A task without its Done section
+    refuses the whole land. --check prints the tasks it would close and closes none."""
     check = "--check" in args
     args = [a for a in args if a != "--check"]
     branch = opt(args, "--branch")
@@ -912,11 +913,12 @@ def close_branch(args):
         p = find(t)
         done = re.search(r"^## Done[ \t]*$", open(p).read(), re.M) and get(p, "type") != "decision"
         (tids if done else kept).append(t)
+    if kept:
+        die(f"{' '.join(kept)} on {branch} has no Done section: land closes every task of its branch. Write it, or "
+            f"land --keep to deliver a step and close nothing")
     if check:
         print(" ".join(tids))
         return
-    for t in kept:
-        print(f"{t} stays {status_of(t)}: no Done section, so this land is a step of it, not its close")
     for t in tids:
         transition([t, "--yes"], "task.closed", "closed")
 
@@ -1836,9 +1838,12 @@ def overview_data(hours=24):
     for a in adrs:
         adr_c[a["status"] or "none"] = adr_c.get(a["status"] or "none", 0) + 1
     proposed = [dict(id=a["id"], title=a["title"], date=a["date"]) for a in adrs if a["status"] == "proposed"][::-1]
-    # in progress, and its branch landed under - with nothing since: the work is on main, the close never came
+    # in progress, its branch landed under - and is gone: the work is on main and nothing goes on there. A branch that
+    # still exists landed a step (land --keep) and the task goes on
     unclosed = sorted((t for t, d in state().items() if re.match(r"T\d+$", t) and d.get("status") in ("doing", "blocked")
-                       and landed_whole(d.get("branch"), d.get("orphan"))), key=lambda t: int(t[1:]))
+                       and d.get("orphan") and d.get("branch")
+                       and not git("rev-parse", "-q", "--verify", f"refs/heads/{d['branch']}", check=False)),
+                      key=lambda t: int(t[1:]))
     doing, limit = wip()
     return dict(repo=os.path.basename(os.getcwd()), at=nowt.strftime("%Y-%m-%dT%H:%M:%SZ"), hours=hours,
                 main=dict(branch=main, head=head[0], subject=head[1], at=head[2]),
@@ -1904,7 +1909,7 @@ def overview_rows(o):
             [[(x["id"], "bold"), (x["title"], "")] for x in q] + \
             [[(x["id"], "yellow bold"), (x["title"], "")] for x in pa] + \
             [[(x["id"], "bold"), (f"{x['status']} {x['kind']} to {x['to']}", STATUS_STYLE.get(x["status"], ""))] for x in mem] + \
-            [[(t, "bold"), (f"on main, never closed · xs close {t}", "yellow")] for t in o["owner"].get("unclosed", [])] \
+            [[(t, "bold"), (f"landed, branch gone, still in progress · xs close {t}, or start its next step", "yellow")] for t in o["owner"].get("unclosed", [])] \
         or [[("nothing waits for you", "green")]]
     arows = []
     for a in o["active"]:

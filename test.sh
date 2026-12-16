@@ -747,9 +747,15 @@ git -C .xs/ledger commit -q -m "land under -" -- EVENTS.log
 git worktree remove .xs/worktrees/lbc3 && git branch -q -D lbc3
 "$xs" overview --json | python3 -c 'import json,sys; o=json.load(sys.stdin); assert o["owner"]["unclosed"] == ["T03"], o["owner"]' \
   || fail "xs overview did not flag a task on main never closed"
-"$xs" overview | grep -q 'T03 *on main, never closed' || fail "xs overview did not print the task on main never closed"
+"$xs" overview | grep -q 'T03 *landed, branch gone, still in progress' || fail "xs overview did not print the task on main never closed"
+# one whose branch still exists landed a step (land --keep) and goes on: not flagged
+"$xs" file "A step" >/dev/null && "$xs" start T04 --branch lbc4 >/dev/null || fail "lbc: xs start T04 failed"
+echo "2026-11-22T00:00:00Z project/lbc - landed on=main commit=abc1234 branch=lbc4 by=land" >> .xs/ledger/EVENTS.log
+git -C .xs/ledger commit -q -m "land under -" -- EVENTS.log
+"$xs" overview --json | python3 -c 'import json,sys; o=json.load(sys.stdin); assert o["owner"]["unclosed"] == ["T03"], o["owner"]' \
+  || fail "xs overview flagged a task whose branch goes on"
 
-# land closes the tasks of its branch that have their Done section, before it queues: close and deliver are one step
+# land closes every task of its branch before it queues: close and deliver are one step; land --keep delivers a step
 repo lcl
 echo seed > a.txt && git add a.txt && git commit -q -m seed
 "$xs" file "Ready" >/dev/null && "$xs" start T01 --branch lc1 >/dev/null && "$xs" file "Midway" >/dev/null || fail "lcl: setup"
@@ -760,14 +766,23 @@ echo y > .xs/worktrees/lc1/b.txt && git -C .xs/worktrees/lc1 add b.txt && git -C
 out=$(cd .xs/worktrees/lc1 && "$xs" close T01 2>&1 </dev/null) && fail "xs close closed a task with work not on main without asking"
 grep -q 'not on main' <<<"$out" && grep -q -- '--yes' <<<"$out" || fail "xs close refused for another reason: $out"
 "$xs" status T01 | grep -q '^T01: doing' || fail "a refused xs close changed the task"
+# T02, on the same branch, has no Done section: land refuses, land --keep delivers a step and closes nothing
+out=$(cd .xs/worktrees/lc1 && CHECK=true "$here/scripts/land" --dry-run 2>&1) && fail "land queued a branch with a task without its Done section"
+grep -q 'T02 on lc1 has no Done section' <<<"$out" && grep -q 'land --keep' <<<"$out" || fail "land refused for another reason: $out"
+out=$(cd .xs/worktrees/lc1 && CHECK=true "$here/scripts/land" --keep 2>&1) || fail "land --keep failed: $out"
+"$xs" status T01 | grep -q '^T01: doing' && "$xs" status T02 | grep -q '^T02: doing' || fail "land --keep closed a task"
+[ -d .xs/worktrees/lc1 ] && [ "$(git rev-parse lc1)" = "$(git rev-parse main)" ] || fail "land --keep did not keep lc1 at what landed"
+"$xs" overview --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["owner"]["unclosed"] == []' || fail "overview flagged a step landed with --keep"
+printf '\n## Done\n\n- Proof: `true`.\n' >> .xs/ledger/tasks/T02-midway.md
+echo v > .xs/worktrees/lc1/e.txt && git -C .xs/worktrees/lc1 add e.txt && git -C .xs/worktrees/lc1 commit -q -m "T02 work"
 out=$(cd .xs/worktrees/lc1 && CHECK=true "$here/scripts/land" --dry-run 2>&1) || fail "land --dry-run refused: $out"
-grep -q 'would close T01 and queue lc1' <<<"$out" || fail "land --dry-run did not say which tasks it closes: $out"
+grep -q 'would close T01 T02 and queue lc1' <<<"$out" || fail "land --dry-run did not say which tasks it closes: $out"
 "$xs" status T01 | grep -q '^T01: doing' || fail "land --dry-run closed a task"
 out=$(cd .xs/worktrees/lc1 && CHECK=true "$here/scripts/land" 2>&1) || fail "land failed: $out"
 "$xs" status T01 | grep -q '^T01: done' || fail "land did not close and land T01: $(tail -4 .xs/ledger/EVENTS.log)"
+"$xs" status T02 | grep -q '^T02: done' || fail "land did not close and land T02"
 grep -qE ' T01 task.closed status=closed .*' $L && grep -qE ' T01 landed status=done .*branch=lc1' $L || fail "land did not close T01 before the integrator landed it"
-grep -qE ' - landed .*branch=lc1' $L && fail "the integrator landed lc1 under - though land closed its task"
-"$xs" status T02 | grep -q '^T02: doing' && grep -q 'T02 stays doing' <<<"$out" || fail "land closed a task without its Done section, or said nothing: $out"
+[ "$(grep -cE ' - landed .*branch=lc1' $L)" = 1 ] || fail "the closing land of lc1 went under - though land closed its tasks"
 
 # xs close of a task whose branch is all on main: done at once, and its clean worktree goes with the branch
 repo xct
