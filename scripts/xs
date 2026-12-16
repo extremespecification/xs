@@ -332,6 +332,15 @@ def events(text=None):
     return [e for e in out if e["kind"] != "event.voided" and (e["subj"], e["kind"], e["at"]) not in void]
 
 
+def landed_whole(branch, at):
+    """The branch landed under - at `at` and has no commit since (a gone branch counts as whole)."""
+    if not at:
+        return False
+    if not git("rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False):
+        return True
+    return not git("log", branch, f"--since={at}", "--format=%H", check=False).strip()
+
+
 def state_of(evs):
     out = {}
     for e in evs:
@@ -348,8 +357,8 @@ def state_of(evs):
         if e["kind"] == "landed" and e["subj"] == "-":  # landed before its task was closed: the close finds it landed
             for o in out.values():
                 if o.get("branch") == e["kv"].get("branch") and o.get("status") == "doing":
-                    o["orphan"] = 1
-        if e["kind"] == "task.closed" and d.get("orphan") and d.get("status") == "closed":
+                    o["orphan"] = e["at"]
+        if e["kind"] == "task.closed" and d.get("status") == "closed" and landed_whole(d.get("branch"), d.get("orphan")):
             d["status"] = "done"
     return out
 
@@ -869,7 +878,7 @@ def transition(args, kind, status, need_reason=False):
             if current != "blocked":
                 die(f"{tid} is not blocked")
             new = "doing" if state().get(tid, {}).get("branch") else "todo"
-        if kind == "task.closed" and (state().get(tid, {}).get("orphan") or nothing_to_land(state().get(tid, {}).get("branch"))):
+        if kind == "task.closed" and (landed_whole(state().get(tid, {}).get("branch"), state().get(tid, {}).get("orphan")) or nothing_to_land(state().get(tid, {}).get("branch"))):
             new = "done"  # never started, its branch is already on main, or the integrator landed it before this close
         if need_reason:
             with open(path, "a") as f:

@@ -724,13 +724,22 @@ printf '\n## Done\n\n- Proof: by hand.\n' >> .xs/ledger/tasks/T02-a-task.md && "
 repo lbc
 echo seed > a.txt && git add a.txt && git commit -q -m seed
 "$xs" file "Late close" >/dev/null && "$xs" start T01 --branch lbc1 >/dev/null || fail "lbc: xs start failed"
-echo y > .xs/worktrees/lbc1/b.txt && git -C .xs/worktrees/lbc1 add b.txt && git -C .xs/worktrees/lbc1 commit -q -m "T01 work"
+echo y > .xs/worktrees/lbc1/b.txt && git -C .xs/worktrees/lbc1 add b.txt && GIT_COMMITTER_DATE="2026-11-21T00:00:00Z" git -C .xs/worktrees/lbc1 commit -q -m "T01 work"
 echo "2026-11-22T00:00:00Z project/lbc - landed on=main commit=abc1234 branch=lbc1 by=land" >> .xs/ledger/EVENTS.log
 git -C .xs/ledger commit -q -m "land before close" -- EVENTS.log
 printf '\n## Done\n\n- Proof: by hand.\n' >> .xs/ledger/tasks/T01-late-close.md
 "$xs" status T01 | grep -q '^T01: doing' || fail "a task landed under - is not doing before its close"
 (cd .xs/worktrees/lbc1 && "$xs" close T01 >/dev/null) || fail "xs close refused a task landed before its close"
 "$xs" status T01 | grep -q '^T01: done' || fail "a task closed after its branch landed stays closed"
+# land under -, then the task keeps working: its new commit never reached main, so the close is not done
+"$xs" file "Keeps going" >/dev/null && "$xs" start T02 --branch lbc2 >/dev/null || fail "lbc: xs start T02 failed"
+echo z > .xs/worktrees/lbc2/c.txt && git -C .xs/worktrees/lbc2 add c.txt && GIT_COMMITTER_DATE="2026-11-21T00:00:00Z" git -C .xs/worktrees/lbc2 commit -q -m "step 1"
+echo "2026-11-22T00:00:00Z project/lbc - landed on=main commit=abc1234 branch=lbc2 by=land" >> .xs/ledger/EVENTS.log
+git -C .xs/ledger commit -q -m "land under -" -- EVENTS.log
+echo w > .xs/worktrees/lbc2/d.txt && git -C .xs/worktrees/lbc2 add d.txt && GIT_COMMITTER_DATE="2026-11-23T00:00:00Z" git -C .xs/worktrees/lbc2 commit -q -m "step 2"
+printf '\n## Done\n\n- Proof: by hand.\n' >> .xs/ledger/tasks/T02-keeps-going.md
+(cd .xs/worktrees/lbc2 && "$xs" close T02 >/dev/null) || fail "xs close refused T02"
+"$xs" status T02 | grep -q '^T02: closed' || fail "a task with commits after the - landing was marked done"
 
 # xs migrate moves a tracker kept on main to the ledger, once, with migrated events where a file disagreed with its events
 repo mig
