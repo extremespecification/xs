@@ -101,13 +101,13 @@ fi
 if git rev-parse -q --verify "refs/heads/$ledger" >/dev/null; then
   closed=$("$(dirname "$0")/xs" status --unlanded 2>/dev/null || true)
   if [ -n "$closed" ] && [ -n "$tty" ]; then
-    section "Closed, not on $main" "ejected ones go back to an implementer"
+    section "Landing, not on $main" "ejected ones go back to an implementer"
     while read -r t _ _ b why; do
       b=${b%:}; pad=$(printf '%*s' $((24 - ${#b})) '')
       case "$why" in ejected*) why=$(paint '1;31' "${why/, / · }") ;; *) why=$(paint 33 "not landed") ;; esac
       printf '  %s%*s  %s%s  %s\n' "$(paint 1 "$t")" $((5 - ${#t})) '' "$b" "$pad" "$why"
     done <<<"$closed"
-  elif [ -n "$closed" ]; then echo; echo "tasks closed, not on $main:"; sed 's/^/  /' <<<"$closed"; fi
+  elif [ -n "$closed" ]; then echo; echo "tasks landing, not on $main:"; sed 's/^/  /' <<<"$closed"; fi
 fi
 
 stashes=$(git stash list | wc -l | tr -d ' ')

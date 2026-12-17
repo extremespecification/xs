@@ -90,7 +90,7 @@ HELP_NOTES = [
     ("Spec of a task", "A task that cites a spec starts when the spec is ready or done (a fix of what it states). "
                        "A prototype or a decision starts while its spec is a draft, and holds the spec's gate until settled."),
     ("Chains", "A task with `after: T41` (comma-separated for several) is not ready until each one is done or dropped, "
-               "or is doing or closed on the branch it starts on."),
+               "or is doing or landing on the branch it starts on."),
     ("start --run", "Launch the \"Agent <agent>: <command>\" line of AGENTS.md in the worktree, with the brief as input "
                     "(--brief <file>, default the task file). The log is xs-runs/<branch>.log in the git dir. "
                     "The \"WIP limit: <n>\" line of AGENTS.md sets the limit."),
@@ -354,13 +354,15 @@ def state_of(evs):
         for k in ("status", "branch", "built", "amended"):
             if e["kv"].get(k):
                 d[k] = e["kv"][k]
+        if e["kind"] == "task.closed" and d.get("status") == "closed":
+            d["status"] = "landing"  # ledgers written before the rename say status=closed: the same state, in its new name
         if e["kind"] == "task.started":
             d.pop("orphan", None)
         if e["kind"] == "landed" and e["subj"] == "-":  # landed before its task was closed: the close finds it landed
             for o in out.values():
                 if o.get("branch") == e["kv"].get("branch") and o.get("status") == "doing":
                     o["orphan"] = e["at"]
-        if e["kind"] == "task.closed" and d.get("status") == "closed" and landed_whole(d.get("branch"), d.get("orphan")):
+        if e["kind"] == "task.closed" and d.get("status") == "landing" and landed_whole(d.get("branch"), d.get("orphan")):
             d["status"] = "done"
     return out
 
@@ -531,11 +533,11 @@ def spec_blocks(sid, typ):
 
 def after_open(path, branch=None):
     """The first task named in `after:` that is neither done nor dropped, as a reason, or ''.
-    A task doing or closed on the branch being started is the previous link of the same chain: it does not block."""
+    A task doing or landing on the branch being started is the previous link of the same chain: it does not block."""
     for t in re.findall(r"\bT\d+\b", get_line(path, "after")):
         st = state().get(t, {})
         status = st.get("status", "missing")
-        if status not in ("done", "dropped") and not (branch and status in ("doing", "closed") and st.get("branch") == branch):
+        if status not in ("done", "dropped") and not (branch and status in ("doing", "landing") and st.get("branch") == branch):
             return f"it comes after {t}, which is {status}"
     return ""
 
@@ -727,7 +729,7 @@ def cmd_handoff(args):
     tid = args[0]
     path, d = find(tid), state().get(tid, {})
     branch = d.get("branch")
-    if not branch or d.get("status") not in ("doing", "blocked", "closed"):
+    if not branch or d.get("status") not in ("doing", "blocked", "landing"):
         die(f"{tid} is {d.get('status', 'todo')}: only a started task is handed off; a new one starts with xs start")
     wt, stamp = worktree_of(branch), now().replace(":", "")
     head = git("rev-parse", "--short", branch, check=False) or "none"
@@ -865,7 +867,7 @@ def cmd_sync(args):
         merged, ejected = {}, {}
         for t, d in state().items():
             b = d.get("branch")
-            if not (re.match(r"T\d+$", t) and d.get("status") == "closed" and b and git("rev-parse", "-q", "--verify", f"refs/heads/{b}", check=False)):
+            if not (re.match(r"T\d+$", t) and d.get("status") == "landing" and b and git("rev-parse", "-q", "--verify", f"refs/heads/{b}", check=False)):
                 continue
             if not any(l.startswith("+") for l in git("cherry", on, b).splitlines()):  # by patch: a rebase merge counts
                 merged[t] = b
@@ -951,7 +953,7 @@ def close_branch(args):
     st = state()
     mine = sorted((t for t, d in st.items() if re.match(r"T\d+$", t) and d.get("branch") == branch
                    and d.get("status") in ("doing", "blocked")), key=lambda t: int(t[1:]))
-    waiting = any(d.get("branch") == branch and d.get("status") == "closed" for d in st.values())  # closed first, by hand
+    waiting = any(d.get("branch") == branch and d.get("status") == "landing" for d in st.values())  # closed first, by hand
     if not mine and not waiting and "--no-task" not in flags and any(re.match(r"T\d+$", t) for t in st):
         astray = sorted((t for t, d in st.items() if re.match(r"T\d+$", t) and d.get("status") in ("doing", "blocked")
                          and d.get("orphan") and d.get("branch") and not git("rev-parse", "-q", "--verify", f"refs/heads/{d['branch']}", check=False)),
@@ -973,7 +975,7 @@ def close_branch(args):
         print(" ".join(tids))
         return
     for t in tids:
-        transition([t, "--yes"], "task.closed", "closed")
+        transition([t, "--yes"], "task.closed", "landing")
 
 
 def transition(args, kind, status, need_reason=False):
@@ -994,7 +996,7 @@ def transition(args, kind, status, need_reason=False):
 
     def prepare():
         current, new = status_of(tid), status
-        if current in ("done", "dropped") or (current == "closed" and kind != "task.dropped"):
+        if current in ("done", "dropped") or (current == "landing" and kind != "task.dropped"):
             die(f"{tid} is already {current}")
         if kind in ("task.closed", "question.answered"):
             check_text(path)
@@ -1016,7 +1018,7 @@ def transition(args, kind, status, need_reason=False):
         files = [rel(f) for f in glob.glob(lpath("tasks", f"{tid}-*"))]  # the task and its saved patch, if any
         return [line], files, f"xs: {kind.split('.')[1]} {tid}", new
     new = txn(prepare)
-    print(f"{tid} {new}" + (": it is done once the integrator lands its branch" if new == "closed" else ""))
+    print(f"{tid} {new}" + (": it is done once the integrator lands its branch" if new == "landing" else ""))
     if kind == "task.closed" and new == "done":
         tidy_closed(tid, state().get(tid, {}).get("branch"))
 
@@ -1194,7 +1196,7 @@ def readiness(sid, path):
             fails.append(f"{label(it)} is an unconfirmed [ASSUMPTION]: ask the owner")
     for t in tasks():  # the owner chooses among the prototypes before the spec that builds the choice is ready
         if get_line(t, "spec").split()[:1] == [sid] and get(t, "type") in ("prototype", "decision") \
-                and status_of(ident(t)) not in ("closed", "done", "dropped"):
+                and status_of(ident(t)) not in ("landing", "done", "dropped"):
             fails.append(f"{get(t, 'type')} {ident(t)} is {status_of(ident(t))}: the owner settles it before the spec is ready")
     for it in items("Open"):
         if not re.search(r"\b(task|spike|question)\b", it, re.I):
@@ -1378,20 +1380,20 @@ def cmd_status(args):
     if args == ["--unlanded"]:
         rows = []
         for t, d in sorted(st.items(), key=lambda i: int(i[0][1:]) if i[0][1:].isdigit() else 0):
-            if re.match(r"T\d+$", t) and d.get("status") == "closed":
+            if re.match(r"T\d+$", t) and d.get("status") == "landing":
                 last = d["last"]
                 ejected = last["kind"] == "land.ejected"
                 why = f"ejected, {last['kv'].get('reason')}" if ejected else "waiting for the integrator, or not delivered"
                 if not tty():
-                    print(f"{t} closed on {d.get('branch', '?')}: {why}")
+                    print(f"{t} landing on {d.get('branch', '?')}: {why}")
                     continue
                 path = next(iter(glob.glob(lpath("tasks", f"{t}-*.md"))), "")
                 rows.append([(t, "bold"), (d.get("branch", "?"), ""), (last["at"][5:16].replace("T", " "), "dim"),
                              (f"ejected · {last['kv'].get('reason')}" if ejected else "not landed", "red bold" if ejected else "yellow"),
                              (get_line(path, "title") if path else "", "dim")])
         if tty():
-            heading("Closed, not on main", f"{len(rows)} task" + ("s" * (len(rows) != 1)) + " · ejected ones go back to an implementer", first=True)
-            table(rows) if rows else print(paint("  every closed task is on main", "dim"))
+            heading("Landing, not on main", f"{len(rows)} task" + ("s" * (len(rows) != 1)) + " · ejected ones go back to an implementer", first=True)
+            table(rows) if rows else print(paint("  no task is landing", "dim"))
         return
     if len(args) == 2 and args[0] == "--since":  # the report: what changed since the last one
         since = args[1] if "T" in args[1] else args[1] + "T00:00:00Z"
@@ -2630,7 +2632,7 @@ def cmd_integrate(args):
         """The tasks closed on this branch and not yet landed: their state is in the ledger, never in the branch."""
         global _state
         _state = None
-        return sorted((t for t, d in state().items() if re.match(r"T\d+$", t) and d.get("status") == "closed" and d.get("branch") == branch),
+        return sorted((t for t, d in state().items() if re.match(r"T\d+$", t) and d.get("status") == "landing" and d.get("branch") == branch),
                       key=lambda t: int(t[1:])) or ["-"]
 
     def reset():
@@ -2781,7 +2783,7 @@ def cmd_migrate(args):
     old_text = open("project/EVENTS.log").read() if os.path.exists("project/EVENTS.log") else ""
     before = state_of(events(old_text))
     has = lambda i: before.get(i, {}).get("status", "")
-    VOCAB = {"task": ("todo", "doing", "blocked", "closed", "done", "dropped"),
+    VOCAB = {"task": ("todo", "doing", "blocked", "closed", "landing", "done", "dropped"),
              "learning": ("proposed", "promoted", "stale", "checked", "retired")}
 
     def strip_state(text, keys):
@@ -3078,8 +3080,8 @@ next:
 # the views below group and colour the same facts for a person.
 
 CODES = {"bold": "1", "dim": "2", "head": "1;36", "red": "31", "yellow": "33", "green": "32", "cyan": "36"}
-STATUS_STYLE = {"doing": "yellow", "blocked": "red", "closed": "green", "ready": "green", "accepted": "green",
-                "proposed": "yellow", "stale": "red", "draft": "dim", "done": "dim", "dropped": "dim", "retired": "dim",
+STATUS_STYLE = {"doing": "yellow", "blocked": "red", "landing": "yellow", "closed": "yellow", "ready": "green", "accepted": "green",
+                "proposed": "yellow", "stale": "red", "draft": "dim", "done": "green", "dropped": "dim", "retired": "dim",
                 "superseded": "dim", "rejected": "dim", "deprecated": "dim", "question": "cyan"}
 PRIO_STYLE = {"p0": "red bold", "p1": "yellow", "p3": "dim"}
 
@@ -3326,7 +3328,7 @@ def main(argv):
      "sync": cmd_sync,
      "handoff": cmd_handoff,
      "takeover": cmd_takeover,
-     "close": lambda a: transition(a, "task.closed", "closed"),
+     "close": lambda a: transition(a, "task.closed", "landing"),
      "answer": cmd_answer,
      "block": lambda a: transition(a, "task.blocked", "blocked", need_reason=True),
      "unblock": lambda a: transition(a, "task.unblocked", ""),

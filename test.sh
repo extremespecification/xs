@@ -159,7 +159,7 @@ sed -i.bak 's/^priority: p9/priority: p1\nstatus: done/' "$task" && rm "$task.ba
 sed -i.bak '/^status: done$/d' "$task" && rm "$task.bak"
 git add a.txt && git commit -q -m "T01 done" -- a.txt
 "$xs" close T01 --yes >/dev/null || fail "xs close refused a task with its proof"
-"$xs" status T01 | grep -q '^T01: closed, branch t01' || fail "a closed task is not closed"
+"$xs" status T01 | grep -q '^T01: landing, branch t01' || fail "a task waiting for its landing is not landing"
 CHECK=true "$here/scripts/land" >/dev/null || fail "land refused T01"
 cd "$t/xsr"
 [ "$(git log -1 --format=%s main)" = "T01 done" ] && [ "$(git rev-list --count "$main0..main")" = 1 ] || fail "main received more than the work"
@@ -609,7 +609,7 @@ unset CHECK_GATE
 "$xs" file "Red task" >/dev/null && "$xs" start T02 --branch r1 >/dev/null
 (cd .xs/worktrees/r1 && printf '\n## Done\n\n- Proof: none.\n' >> "$t/q/.xs/ledger/tasks/T02-red-task.md" && echo a > red.txt && git add red.txt && git commit -q -m red &&
   "$xs" close T02 --yes >/dev/null && CHECK_GATE='! test -f red.txt' "$here/scripts/land" >/dev/null 2>&1) && fail "a red branch landed"
-out=$("$here/scripts/where"); grep -q "T02 closed on r1: ejected, red" <<<"$out" || fail "where did not show the ejected task: $out $(tail -5 .xs/ledger/EVENTS.log)"
+out=$("$here/scripts/where"); grep -q "T02 landing on r1: ejected, red" <<<"$out" || fail "where did not show the ejected task: $out $(tail -5 .xs/ledger/EVENTS.log)"
 git worktree add -q .xs/worktrees/u1 -b u1 && (cd .xs/worktrees/u1 && echo a > u1.txt && git add u1.txt && git commit -q -m u1 &&
   CHECK_GATE="echo x >> $t/q/.xs/ledger/EVENTS.log" "$here/scripts/land" --no-task >/dev/null 2>&1) || fail "a ledger that failed after main moved stopped land"
 [ "$(git log -1 --format=%s main)" = u1 ] && ! grep -q 'branch=u1' .xs/ledger/EVENTS.log || fail "the failed ledger write is not as expected"
@@ -646,7 +646,7 @@ mkdir -p "$t/fakegh" && printf '#!/bin/sh\n[ "$3" = fs2 ] && echo %s && exit 0; 
 out=$(LAND_FORGE=github PATH="$t/fakegh:$PATH" "$xs" sync) || fail "xs sync with a forge failed: $out"
 grep -q ' T02 land.ejected branch=fs2 reason=red by=forge$' $L || fail "xs sync did not record the request the forge held back: $out"
 [ "$(LAND_FORGE=github PATH="$t/fakegh:$PATH" "$xs" sync)" = "nothing new on origin/main" ] || fail "xs sync recorded an ejection twice"
-"$xs" status --unlanded | grep -q '^T02 closed on fs2: ejected, red$' || fail "xs status --unlanded does not show the forge's ejection"
+"$xs" status --unlanded | grep -q '^T02 landing on fs2: ejected, red$' || fail "xs status --unlanded does not show the forge's ejection"
 pty "$xs" status --unlanded | grep -q '^  T02  *fs2  .*ejected · red' || fail "xs status --unlanded on a terminal is not a table"
 
 # p0, an incident, goes before everything
@@ -766,7 +766,7 @@ git -C .xs/ledger commit -q -m "land under -" -- EVENTS.log
 echo w > .xs/worktrees/lbc2/d.txt && git -C .xs/worktrees/lbc2 add d.txt && GIT_COMMITTER_DATE="2026-11-23T00:00:00Z" git -C .xs/worktrees/lbc2 commit -q -m "step 2"
 printf '\n## Done\n\n- Proof: by hand.\n' >> .xs/ledger/tasks/T02-keeps-going.md
 (cd .xs/worktrees/lbc2 && "$xs" close T02 --yes >/dev/null) || fail "xs close refused T02"
-"$xs" status T02 | grep -q '^T02: closed' || fail "a task with commits after the - landing was marked done"
+"$xs" status T02 | grep -q '^T02: landing' || fail "a task with commits after the - landing was marked done"
 # a task left doing after a - landing with nothing since waits for the owner in overview
 "$xs" file "Never closed" >/dev/null && "$xs" start T03 --branch lbc3 >/dev/null || fail "lbc: xs start T03 failed"
 echo "2026-11-22T00:00:00Z project/lbc - landed on=main commit=abc1234 branch=lbc3 by=land" >> .xs/ledger/EVENTS.log
@@ -808,7 +808,7 @@ grep -q 'would close T01 T02 and queue lc1' <<<"$out" || fail "land --dry-run di
 out=$(cd .xs/worktrees/lc1 && CHECK=true "$here/scripts/land" 2>&1) || fail "land failed: $out"
 "$xs" status T01 | grep -q '^T01: done' || fail "land did not close and land T01: $(tail -4 .xs/ledger/EVENTS.log)"
 "$xs" status T02 | grep -q '^T02: done' || fail "land did not close and land T02"
-grep -qE ' T01 task.closed status=closed .*' $L && grep -qE ' T01 landed status=done .*branch=lc1' $L || fail "land did not close T01 before the integrator landed it"
+grep -qE ' T01 task.closed status=landing .*' $L && grep -qE ' T01 landed status=done .*branch=lc1' $L || fail "land did not close T01 before the integrator landed it"
 [ "$(grep -cE ' - landed .*branch=lc1' $L)" = 1 ] || fail "the closing land of lc1 went under - though land closed its tasks"
 # T124 on jetfisco: step 1 landed under -, its branch gone; step 2 on a new branch, started by hand. land
 # refuses a branch no task names and says which task lost its branch; xs start moves the task there; land closes it
@@ -872,4 +872,8 @@ grep -q ' ADR-0001 adr.migrated status=accepted built=yes_(T01) src=migrate$' $L
 "$xs" migrate >/dev/null 2>&1 && fail "xs migrate ran twice"
 repo migs && mkdir -p project/specs && printf -- '---\nowner: test\nstatus: draft\n---\n\n## Outcome\n\nx.\n' > project/specs/S01-a.md
 git add -A && git commit -q -m specs && "$xs" migrate >/dev/null && ! grep -q '^status:' project/specs/S01-a.md || fail "xs migrate refused a repo with only specs"
+# a ledger written before the rename says status=closed for a task waiting for its landing: it reads as landing
+repo oldclosed && "$xs" file "Waits" >/dev/null && "$xs" start T01 --branch oc1 >/dev/null || fail "oldclosed: setup failed"
+echo "2026-11-21T00:00:00Z project/oldclosed T01 task.closed status=closed by=forger" >> .xs/ledger/EVENTS.log
+"$xs" status T01 | grep -q '^T01: landing' || fail "a ledger with status=closed does not read as landing"
 echo "test.sh: ok"
