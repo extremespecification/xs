@@ -746,6 +746,9 @@ sed -i.bak 's/^priority:/tags: [fiscal]  # not pilot\npriority:/' .xs/ledger/tas
 "$xs" file --spec "S01 R1" "Cites S01" >/dev/null
 out=$("$xs" status S01 --tasks); echo "$out" | grep -q '^Tasks of S01: 1$' && echo "$out" | grep -q 'todo.*\[R1\] Cites S01' || fail "xs status S01 --tasks did not list the task that cites it: $out"
 "$xs" status T03 --tasks >/dev/null 2>&1 && fail "xs status T03 --tasks was accepted: only a spec has tasks"
+# a task shows the spec it cites, with the cited lines
+tc=$(ls .xs/ledger/tasks | grep -- '-cites-s01' | cut -d- -f1)
+"$xs" status "$tc" | grep -q "^  spec S01 R1 (.*)" || fail "xs status $tc did not show the spec it cites: $("$xs" status "$tc")"
 
 # land before close: the landed event names no task; the close that follows is done at once, not closed for ever
 repo lbc

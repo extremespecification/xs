@@ -1419,15 +1419,17 @@ def cmd_status(args):
         if not d.get("status") and i.startswith("ADR-") and files:
             d = dict(adr_head(files[0]), src="file")
         status = d.get("status") or (spec_status(i) if re.match(r"S\d+$", i) else "no events")
+        cites = task_spec_line(i, files)
         if tty():
             log = lpath("logs", f"{i}.md")
             entry_view(i, status, ", ".join(f"{k} {d[k]}" for k in ("branch", "built", "amended") if d.get(k)),
-                       files, [e for e in events() if e["subj"] == i], log if os.path.exists(log) else "")
+                       files, [e for e in events() if e["subj"] == i], log if os.path.exists(log) else "", cites)
             if with_tasks:
                 spec_tasks_view(i, st)
             return
         print(f"{i}: {status}"
-              + "".join(f", {k} {d[k]}" for k in ("branch", "built", "amended") if d.get(k)) + "".join(f"\n  {f}" for f in files))
+              + "".join(f", {k} {d[k]}" for k in ("branch", "built", "amended") if d.get(k)) + "".join(f"\n  {f}" for f in files)
+              + (f"\n  spec {cites[0]} ({cites[1]}) {cites[2]}" if cites else ""))
         for e in events():
             if e["subj"] == i:
                 print("  " + e["line"])
@@ -3207,10 +3209,22 @@ def spec_tasks_view(sid, st):
            for t, status, branch, prio, cited, title in rows]) if rows else print(paint(f"  no task cites {sid}", "dim"))
 
 
-def entry_view(i, status, extras, files, evs, log):
+def task_spec_line(tid, files):
+    """A task's spec: what its `spec:` line cites, the spec's status and title, or None. The line reads "S01 R13"."""
+    f = next((f for f in files if os.path.basename(f).startswith(f"{tid}-")), None) if re.match(r"T\d+$", tid) else None
+    cite = get_line(f, "spec").split() if f else []
+    if not cite or not re.match(r"S\d+$", cite[0]):
+        return None
+    sf = next(iter(glob.glob(f"project/specs/{cite[0]}-*.md")), "")
+    return (" ".join(cite), spec_status(cite[0]), doc_title(sf) if sf else "")
+
+
+def entry_view(i, status, extras, files, evs, log, cites=None):
     print(paint(i, "bold") + "  " + paint(status, STATUS_STYLE.get(status, "")) + (paint(f"  {extras}", "dim") if extras else ""))
     for f in files:
         print(paint(f"  {f}", "dim"))
+    if cites:
+        print("  spec " + paint(cites[0], "bold") + " " + paint(f"({cites[1]})", STATUS_STYLE.get(cites[1], "")) + f" {cites[2]}")
     if evs:
         print()
         table([event_row(e, subject=False) for e in evs])
