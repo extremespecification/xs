@@ -6,12 +6,15 @@ Every release of XS, newest first. The format follows [Keep a Changelog](https:/
 
 ### Method
 
+- `xs status S03 --tasks` shows the spec, then every task that cites it with status and branch, closed ones too.
+
 - Design tools ([guide](docs/design-tools.md)): a repo declares its design tool in `AGENTS.md`; the tool works inside the prototype and build tasks, writes `DESIGN.md` on the task branch, and its check runs in `CHECK_CHANGE` on rendered pages, failing only on mechanical findings. A rule of the look is not an invariant: a UI invariant is a rule whose breach harms the user whatever the taste, stated once in `S00`. A finding about the look is `must-fix` only when the check or `DESIGN.md` records it. The tool's commands that ask a person run only where the owner answers. E42, E43.
 - An invariant test covers every case at once, every screen at each width or every record, never one element at a time.
 - The implementer and the reviewer never stash, reset, check out or clean the worktree to see the base: they read it with `git show <base>:<path>` and `git diff`, and the implementer builds it in a worktree of its own under `$TMPDIR`. On jetfisco an implementer of T349 ran `git stash` around a `git log` and stopped on the guard's prompt.
 
 ### Toolset
 
+- Tags: a task's frontmatter takes `tags: fiscal, pilot`, free labels on one line; `xs file` and `xs ask` write it with `--tag a,b`, and `xs queue --tag fiscal`, `xs next --tag fiscal` and `xs status --tag fiscal` list only the tasks that carry the tag. An existing task is tagged by editing its file. On jetfisco the questions for the tax professional sat in a queue of 14 with the product's, and one of them, T21, was a `task` the queue never showed.
 - `land` refuses a branch no task names, unless `--no-task`, and names the tasks in progress whose branch landed and is gone. `xs start T12 --branch <new>` moves such a task to a new branch. On jetfisco T124's second step went on a branch made by hand, after its first branch had landed; `land` closed nothing and the session closed T124 with `xs close --yes`.
 - The guard asks no confirmation to discard changes (`git checkout -- .`, `reset --hard`, `clean -f`, `stash`) in a clone of its own: another repository than the session's, with no linked worktree, so no other session works in it. On jetfisco a reviewer's scratch clone on `/Volumes/StorageA/build/review-t124` stopped on the prompt. In the session's repo, or one with worktrees, it still asks.
 - The watchdog sees Codex's subagents: their cwd is the parent's checkout and their brief comes encrypted, so their worktree is the workdir of their newest command, and they show as `codex·sub`. On jetfisco four subagents of a Codex session working in `.codex/worktrees/s25-*` showed with no tool. Codex's own guardian sessions, which review approvals, are left out.

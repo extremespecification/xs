@@ -733,6 +733,20 @@ repo xsa
 printf '\n## Done\n\n- Proof: by hand.\n' >> .xs/ledger/tasks/T02-a-task.md && "$xs" close T02 >/dev/null
 "$xs" status T02 | grep -q '^T02: done' || fail "a task never started stays closed for ever"
 
+# tags: free labels on the tags: line; queue, next and status list by one, in any case, and a comment on the line is no tag
+"$xs" ask --tag "Fiscal,pilot" "Which reading?" >/dev/null && "$xs" ask "Which colour?" >/dev/null && "$xs" file "By hand" >/dev/null
+grep -qx 'tags: fiscal, pilot' .xs/ledger/tasks/T03-*.md || fail "xs ask --tag did not write the tags line"
+sed -i.bak 's/^priority:/tags: [fiscal]  # not pilot\npriority:/' .xs/ledger/tasks/T05-by-hand.md && rm .xs/ledger/tasks/T05-by-hand.md.bak
+[ "$("$xs" queue --tag FISCAL | cut -d' ' -f1 | tr '\n' ' ')" = "T03 " ] || fail "xs queue --tag did not list the tagged question alone"
+[ "$("$xs" queue | grep -c ' question ')" = 2 ] || fail "xs queue with no tag hid a question"
+[ "$("$xs" status --tag fiscal | cut -d' ' -f1 | tr '\n' ' ')" = "T03 T05 " ] || fail "xs status --tag did not list the tagged open tasks alone"
+[ "$("$xs" next --tag pilot | grep -c '^T')" = 1 ] || fail "xs next --tag did not list the tagged task alone"
+"$xs" status --tag fiscal --unlanded >/dev/null 2>&1 && fail "xs status --tag took another argument and dropped the tag"
+# status S01 --tasks: the spec, then the tasks that cite it, whatever their status
+"$xs" file --spec "S01 R1" "Cites S01" >/dev/null
+out=$("$xs" status S01 --tasks); echo "$out" | grep -q '^Tasks of S01: 1$' && echo "$out" | grep -q 'todo.*\[R1\] Cites S01' || fail "xs status S01 --tasks did not list the task that cites it: $out"
+"$xs" status T03 --tasks >/dev/null 2>&1 && fail "xs status T03 --tasks was accepted: only a spec has tasks"
+
 # land before close: the landed event names no task; the close that follows is done at once, not closed for ever
 repo lbc
 echo seed > a.txt && git add a.txt && git commit -q -m seed

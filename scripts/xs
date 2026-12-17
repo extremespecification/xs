@@ -15,16 +15,18 @@ HELP = [
         ("xs status [T12|S03|ADR-0007|L02]", "Show the state of every entry, or of one."),
         ("xs status --unlanded", "List the tasks closed and not yet on main."),
         ("xs status --since 2026-11-23", "List every event since a date."),
+        ("xs status S03 --tasks", "Show a spec, then every task that cites it, closed ones too."),
+        ("xs status --tag fiscal", "List the open tasks that carry a tag of their `tags:` line."),
         ("xs overview [--json] [--once] [--every SECONDS] [--hours N]",
          "Watch the factory live: agents, the integrator's queue, what landed or was ejected lately, open tasks, "
          "what waits for the owner. --once prints it as text (as does a pipe); --json for a dashboard."),
-        ("xs queue", "List what waits for the owner: open questions and proposals."),
-        ("xs next", "List the tasks ready to start, p1 first, and the WIP in use."),
+        ("xs queue [--tag TAG]", "List what waits for the owner: open questions and proposals. With --tag, only the open questions that carry the tag."),
+        ("xs next [--tag TAG]", "List the tasks ready to start, p1 first, and the WIP in use."),
     ]),
     ("Tasks", [
-        ("xs file [--type task|bug|prototype] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] \"title\"",
-         "Create a task."),
-        ("xs ask [--priority p0|p1|p2|p3] [--spec S03] \"question\"", "Create a decision task for the owner."),
+        ("xs file [--type task|bug|prototype] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] \"title\"",
+         "Create a task. --tag writes its `tags:` line, free labels that queue, next and status list by."),
+        ("xs ask [--priority p0|p1|p2|p3] [--spec S03] [--tag a,b] \"question\"", "Create a decision task for the owner."),
         ("xs start T12 --branch t12-slug", "Claim T12 and create its worktree from main."),
         ("xs start T12 --branch b --run implementer",
          "Claim T12, then launch the \"Agent implementer:\" command of AGENTS.md in the worktree."),
@@ -468,17 +470,28 @@ def tasks():
     return sorted(glob.glob(lpath("tasks", "T*-*.md")), key=lambda p: int(re.match(r"T(\d+)-", os.path.basename(p)).group(1)))
 
 
+def tags_of(text):
+    """The tags in a `tags:` line or a --tag value: words separated by commas or spaces, lower case."""
+    return re.findall(r"[\w-]+", text.lower())
+
+
+def tagged(paths, tag):
+    """The tasks that carry the tag; every task when none is asked."""
+    return [p for p in paths if not tag or tag.lower() in tags_of(get_line(p, "tags").split("#")[0])]
+
+
 # --- tasks -------------------------------------------------------------------------------------------------------
 
 def file_task(args, kind):
     typ = "decision" if kind == "question.asked" else opt(args, "--type", "task")
     prio, spec, source = opt(args, "--priority", "p2"), opt(args, "--spec"), opt(args, "--source")
+    tags = ", ".join(tags_of(opt(args, "--tag")))
     if typ not in TYPES or prio not in PRIO or len(args) != 1:
-        die('usage: xs file [--type task|bug|prototype] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] "title"')
+        die('usage: xs file [--type task|bug|prototype] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] "title"')
     title = args[0]
     slug = "-".join(re.findall(r"[a-z0-9]+", title.lower())[:6]) or "task"
     fm = [f"title: {scalar(title)}", f"type: {typ}", f"priority: {prio}", f"created: {dt.date.today().isoformat()}"] + \
-        [f"{k}: {scalar(v)}" for k, v in (("source", source), ("spec", spec)) if v]
+        [f"{k}: {scalar(v)}" for k, v in (("source", source), ("spec", spec), ("tags", tags)) if v]
     body = "## What\n\n## Why\n\n## Where\n\n## Done when\n" if typ != "decision" else "## Question\n\n## Options\n\n## Recommendation\n"
 
     def prepare():
@@ -533,7 +546,7 @@ def wip():
 
 
 def cmd_next(args):
-    rows = [(PRIO.get(get(p, "priority"), 9), p) for p in tasks() if not ready(ident(p), p)]
+    rows = [(PRIO.get(get(p, "priority"), 9), p) for p in tagged(tasks(), opt(args, "--tag")) if not ready(ident(p), p)]
     if tty():
         doing, limit = wip()
         heading("Ready to start", f"doing {doing}" + (f" of {limit}" if limit else ", no WIP limit"), first=True)
@@ -1359,6 +1372,9 @@ def cmd_void(args):
 def cmd_status(args):
     """The ledger as text: what agents and people read instead of a status line in a file."""
     st = state()
+    tag = opt(args, "--tag")
+    if tag and args:
+        die("usage: xs status --tag <tag> takes nothing else: it lists the open tasks that carry the tag")
     if args == ["--unlanded"]:
         rows = []
         for t, d in sorted(st.items(), key=lambda i: int(i[0][1:]) if i[0][1:].isdigit() else 0):
@@ -1387,6 +1403,11 @@ def cmd_status(args):
             if e["at"] >= since:
                 print(e["line"].replace(f" {scope()} ", " ", 1))
         return
+    with_tasks = "--tasks" in args
+    if with_tasks:
+        args = [a for a in args if a != "--tasks"]
+        if len(args) != 1 or not re.fullmatch(r"(?i)s\d+", args[0]):
+            die("usage: xs status S03 --tasks: the spec's state, then every task that cites it, closed ones too")
     if len(args) == 1:
         i = args[0].upper() if re.fullmatch(r"(?i)[tsl]\d+|adr-\d+", args[0]) else args[0]  # s03 is S03
         files = glob.glob(lpath("tasks", f"{i}-*.md")) + glob.glob(lpath("learnings", f"{i}-*.md")) + \
@@ -1398,8 +1419,11 @@ def cmd_status(args):
         status = d.get("status") or (spec_status(i) if re.match(r"S\d+$", i) else "no events")
         if tty():
             log = lpath("logs", f"{i}.md")
-            return entry_view(i, status, ", ".join(f"{k} {d[k]}" for k in ("branch", "built", "amended") if d.get(k)),
-                              files, [e for e in events() if e["subj"] == i], log if os.path.exists(log) else "")
+            entry_view(i, status, ", ".join(f"{k} {d[k]}" for k in ("branch", "built", "amended") if d.get(k)),
+                       files, [e for e in events() if e["subj"] == i], log if os.path.exists(log) else "")
+            if with_tasks:
+                spec_tasks_view(i, st)
+            return
         print(f"{i}: {status}"
               + "".join(f", {k} {d[k]}" for k in ("branch", "built", "amended") if d.get(k)) + "".join(f"\n  {f}" for f in files))
         for e in events():
@@ -1408,12 +1432,14 @@ def cmd_status(args):
         log = lpath("logs", f"{i}.md")
         if os.path.exists(log):
             print(f"Log ({log}):\n" + open(log).read().rstrip())
+        if with_tasks:
+            spec_tasks_view(i, st)
         return
     if args:
-        die("usage: xs status [T12|S03|ADR-0007|L02] | --unlanded | --since <YYYY-MM-DD or time>")
+        die("usage: xs status [T12|S03|ADR-0007|L02] [--tasks] | --unlanded | --since <YYYY-MM-DD or time> | --tag <tag>")
     if tty():
-        return status_view(st)
-    for p in tasks():
+        return status_view(st, tag)
+    for p in tagged(tasks(), tag):
         t, d = ident(p), st.get(ident(p), {})
         if d.get("status") not in ("done", "dropped"):
             last = d.get("last", {})
@@ -1427,6 +1453,8 @@ def cmd_status(args):
                 elif e["kind"] == "agent.stopped":
                     print(f"  agent {run} stopped at {e['at']}: {kv.get('reason')}" + (f", resumes at {kv['resume_at']}" if kv.get("resume_at") else "")
                           + (f" (job {kv['job']})" if kv.get("job") else (", no resume scheduled" if kv.get("reason") == "limit" else "")))
+    if tag:  # specs, ADRs and memory carry no tags
+        return
     for f in sorted(glob.glob("project/specs/S*-*.md")):
         print(f"{ident(f)} {spec_status(ident(f))}")
     for f in sorted(glob.glob("project/adr/[0-9][0-9][0-9][0-9]-*.md")):
@@ -2319,9 +2347,10 @@ def entries(status=None):
 
 
 def cmd_queue(args):
+    tag = opt(args, "--tag")
+    mem = [] if tag else entries("proposed") + entries("stale")  # memory entries carry no tags
     if tty():
-        qs = [p for p in tasks() if get(p, "type") == "decision" and status_of(ident(p)) in ("todo", "doing", "blocked")]
-        mem = entries("proposed") + entries("stale")
+        qs = [p for p in tagged(tasks(), tag) if get(p, "type") == "decision" and status_of(ident(p)) in ("todo", "doing", "blocked")]
         heading("Waiting for the owner", str(len(qs) + len(mem)) if qs or mem else "", first=True)
         rows = [[(ident(p), "bold"), ("question", "cyan"), (get_line(p, "created"), "dim"), get_line(p, "title")] for p in qs]
         for p in mem:
@@ -2331,10 +2360,10 @@ def cmd_queue(args):
                          (f"{get(p, 'kind')} to {get(p, 'to')}", "dim"), text_of(p) + extra])
         table(rows) if rows else print(paint("  nothing: no open question, no entry to promote", "dim"))
         return
-    for p in tasks():
+    for p in tagged(tasks(), tag):
         if get(p, "type") == "decision" and status_of(ident(p)) in ("todo", "doing", "blocked"):
             print(f"{ident(p)} question {get_line(p, 'created')} {get_line(p, 'title')}")
-    for p in entries("proposed") + entries("stale"):
+    for p in mem:
         rec = re.findall(r"^Recommended \(.*?\): (.*)$", open(p).read(), re.M) if status_of(ident(p)) == "stale" else []
         extra = (f" (replaces {get(p, 'replaces')})" if get(p, "replaces") else "") + (f" [recommended: {rec[-1]}]" if rec else "")
         print(f"{ident(p)} {status_of(ident(p))} {get(p, 'kind')} to {get(p, 'to')}{extra}: {text_of(p)[:80]}")
@@ -3100,7 +3129,7 @@ def event_row(e, subject=True):
         [(e["kind"], "cyan"), kv]
 
 
-def status_view(st):
+def status_view(st, tag=""):
     o = overview_data()  # the agents: what each worktree's sessions say, and the runs the ledger never saw finish
     lv = {a["task"]: a for a in o["active"] if a["task"]}
     gone = {(a["task"], a["run"]) for a in o["agents"] if a["state"] == "gone"}
@@ -3114,8 +3143,8 @@ def status_view(st):
     if gone:
         print(paint(f"  {len(gone)} runs the ledger saw start and never finish, older than {WATCH_STALL}m with nothing moving: "
                     "xs agent T12 finished run=<run> clears one", "dim"))
-    open_ = [p for p in tasks() if st.get(ident(p), {}).get("status") not in ("done", "dropped")]
-    heading("Tasks", f"{len(open_)} open")
+    open_ = [p for p in tagged(tasks(), tag) if st.get(ident(p), {}).get("status") not in ("done", "dropped")]
+    heading("Tasks", f"{len(open_)} open" + (f" tagged {tag}" if tag else ""))
     rows = []
     for p in open_:
         t, d = ident(p), st.get(ident(p), {})
@@ -3136,6 +3165,8 @@ def status_view(st):
             if what:
                 rows.append(["", "", "", "", (what, "dim")])
     table(rows) if rows else print(paint("  none open", "dim"))
+    if tag:  # specs, ADRs and memory carry no tags
+        return
     specs = sorted(glob.glob("project/specs/S*-*.md"))
     if specs:
         heading("Specs", str(len(specs)))
@@ -3152,6 +3183,26 @@ def status_view(st):
         heading("Memory", f"{len(mem)} to settle")
         table([[(ident(p), "bold"), (status_of(ident(p)), STATUS_STYLE.get(status_of(ident(p)), "")), (get(p, "kind"), "dim"),
                 f"to {get(p, 'to')}"] for p in mem])
+
+
+def spec_tasks_view(sid, st):
+    """The tasks that cite the spec, closed and dropped ones too: id, status, branch, priority, the cited line and title."""
+    rows = []
+    for p in tasks():
+        cite = get_line(p, "spec")
+        if cite.split()[:1] != [sid]:
+            continue
+        t, d = ident(p), st.get(ident(p), {})
+        rows.append((t, d.get("status", "?"), d.get("branch", "") if d.get("status") != "todo" else "", get(p, "priority"),
+                     " ".join(cite.split()[1:]), get_line(p, "title")))
+    if not tty():
+        print(f"Tasks of {sid}: {len(rows)}")
+        for t, status, branch, prio, cited, title in rows:
+            print(f"  {t} {status}" + (f" on {branch}" if branch else "") + f" {prio}" + (f" [{cited}]" if cited else "") + f" {title}")
+        return
+    heading("Tasks", f"{len(rows)} cite {sid}")
+    table([[(t, "bold"), (status, STATUS_STYLE.get(status, "")), (branch, ""), (prio, "dim"), (cited, "dim"), title]
+           for t, status, branch, prio, cited, title in rows]) if rows else print(paint(f"  no task cites {sid}", "dim"))
 
 
 def entry_view(i, status, extras, files, evs, log):

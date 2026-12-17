@@ -20,6 +20,7 @@ source: ARCHITECTURE.md §5 Known limits   # where it came from: a doc section, 
 spec: S03 R2 I1       # the spec, requirements and invariants it serves; omit on the no-signal route
 owner: <name>         # the person accountable
 after: T41            # optional: the tasks, comma-separated, that must be done or dropped first
+tags: fiscal, pilot   # optional: free labels, comma-separated; `xs queue|next|status --tag fiscal` lists by one
 ---
 ```
 

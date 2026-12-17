@@ -17,9 +17,11 @@ Every command, setting and event of the toolset, on one page. The guides show th
 
 | Command | Does |
 |---|---|
-| `xs file [--type task\|bug\|prototype] [--priority p0\|p1\|p2\|p3] [--spec "S03 R2"] [--source TEXT] "title"` | files a task. |
-| `xs ask [--priority …] [--spec …] "question"` | files a decision task for the owner. |
-| `xs next` | the tasks ready to start, p1 first, and the WIP in use. |
+| `xs file [--type task\|bug\|prototype] [--priority p0\|p1\|p2\|p3] [--spec "S03 R2"] [--source TEXT] [--tag a,b] "title"` | files a task; `--tag` writes its `tags:` line. |
+| `xs ask [--priority …] [--spec …] [--tag a,b] "question"` | files a decision task for the owner. |
+| `xs next [--tag TAG]` | the tasks ready to start, p1 first, and the WIP in use. |
+| `xs status --tag TAG` | the open tasks that carry the tag. |
+| `xs status S03 --tasks` | the spec's state, then every task that cites it, closed and dropped ones too, with status, branch, priority and the requirement cited. |
 | `xs start T12 --branch b [--run AGENT [--brief FILE]]` | claims T12 and creates the worktree `.xs/worktrees/b` from `main`; `--run` launches the agent `AGENTS.md` declares there, the brief on its input. |
 | `xs close T12 [--yes]` | closes T12 once its Done section holds the proof: `done` at once when it has nothing to land, and its clean worktree and branch go. On a branch with work not on main it asks first (refuses without a terminal, unless `--yes`): `land` closes the task and delivers in one step. |
 | `xs answer T12 ["answer"]` | the owner answers a decision task and closes it. |
@@ -57,7 +59,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `xs recommend L3 holds\|retire "why"` | the curator's recommendation on a stale entry. |
 | `xs checked L3 "check"`, `xs retire L3 "why"` | a check enforces it, or the owner removes it. |
 | `xs repeated L3 "what"` | a correction the entry should have prevented. |
-| `xs queue` | what waits for the owner: open questions and proposals. |
+| `xs queue [--tag TAG]` | what waits for the owner: open questions and proposals; with `--tag`, only the open questions that carry the tag. |
 | `xs stale MAIN` | marks stale the memory entries whose anchor this branch changed since `MAIN`. |
 | `xs load` | for a session-start hook: records a recall of every entry the session loads. |
 | `xs search "words"` | the memory entries matching the words, best first; records each recall. |
