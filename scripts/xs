@@ -405,7 +405,28 @@ def get(path, key):
 def get_line(path, key):
     _, m = front(path)
     v = re.search(rf"^{key}:[ \t]*(.*)$", m.group(1), re.M)
-    return v.group(1) if v else ""
+    return unquote(v.group(1)) if v else ""
+
+
+def scalar(s):
+    """A value for a frontmatter line that YAML reads back as the same string: plain when it can be, else double-quoted.
+    A title such as "Restore main: the gate is red" is a nested mapping to YAML when left plain."""
+    if s == s.strip() and not re.match(r"[-?:,\[\]{}#&*!|>'\"%@`]", s) and ": " not in s and " #" not in s \
+            and not s.endswith(":") and "\n" not in s:
+        return s
+    return json.dumps(s, ensure_ascii=False)
+
+
+def unquote(v):
+    """The string a quoted frontmatter value holds; a plain one as it is."""
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v[1:-1]
+    if len(v) >= 2 and v[0] == v[-1] == "'":
+        return v[1:-1].replace("''", "'")
+    return v
 
 
 def ident(path):
@@ -456,8 +477,8 @@ def file_task(args, kind):
         die('usage: xs file [--type task|bug|prototype] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] "title"')
     title = args[0]
     slug = "-".join(re.findall(r"[a-z0-9]+", title.lower())[:6]) or "task"
-    fm = [f"title: {title}", f"type: {typ}", f"priority: {prio}", f"created: {dt.date.today().isoformat()}"] + \
-        [f"{k}: {v}" for k, v in (("source", source), ("spec", spec)) if v]
+    fm = [f"title: {scalar(title)}", f"type: {typ}", f"priority: {prio}", f"created: {dt.date.today().isoformat()}"] + \
+        [f"{k}: {scalar(v)}" for k, v in (("source", source), ("spec", spec)) if v]
     body = "## What\n\n## Why\n\n## Where\n\n## Done when\n" if typ != "decision" else "## Question\n\n## Options\n\n## Recommendation\n"
 
     def prepare():

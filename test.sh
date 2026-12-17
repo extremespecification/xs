@@ -652,7 +652,9 @@ pty "$xs" status --unlanded | grep -q '^  T02  *fs2  .*ejected · red' || fail "
 # p0, an incident, goes before everything
 repo prio
 "$xs" file --priority p1 "Slow export" >/dev/null && "$xs" file --type bug --priority p0 "Restore main: the gate is red" >/dev/null || fail "xs file refused a p0"
-"$xs" next | head -n 1 | grep -q '^T02 p0 bug Restore main' || fail "xs next did not put the p0 first"
+"$xs" next | head -n 1 | grep -q '^T02 p0 bug Restore main: the gate is red$' || fail "xs next did not put the p0 first, with its title unquoted"
+grep -qx 'title: "Restore main: the gate is red"' .xs/ledger/tasks/T02-restore-main-the-gate-is-red.md || fail "xs file left a title with ': ' unquoted, which YAML reads as a mapping"
+grep -qx 'title: Slow export' .xs/ledger/tasks/T01-slow-export.md || fail "xs file quoted a plain title"
 
 # the spec a task cites: a prototype or a decision serves a draft spec, and holds its gate until settled;
 # a build task waits for ready; a fix of a done spec starts and leaves the spec done
