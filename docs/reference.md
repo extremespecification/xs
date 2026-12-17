@@ -131,7 +131,7 @@ The line is the stable contract: a new kind is an addition, a changed one needs 
 
 | Kinds | Recorded by |
 |---|---|
-| `task.filed`, `question.asked`, `task.started`, `task.closed`, `question.answered`, `task.blocked`, `task.unblocked`, `task.dropped` | the task commands |
+| `task.filed`, `question.asked`, `task.started`, `task.closed`, `question.answered`, `task.blocked`, `task.unblocked`, `task.detached`, `task.dropped` | the task commands |
 | `review.started`, `review.verdict` | `xs review`, `xs reviewed` |
 | `landed`, `land.ejected` | the integrator, or `xs sync` with a forge |
 | `agent.started`, `agent.stopped`, `agent.finished` | `xs agent`, its hooks, `xs start --run` |

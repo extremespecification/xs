@@ -35,6 +35,7 @@ HELP = [
          "Close a decision task. With an answer, write it in the Done section first."),
         ("xs block T12 \"reason\"", "Mark T12 as blocked."),
         ("xs unblock T12", "Resume a blocked task."),
+        ("xs detach T12", "Take a task in progress off its branch and back to todo, so land of that branch closes the others and not T12."),
         ("xs drop T12 \"why\"", "Abandon T12."),
         ("xs review T12", "Open a review round for a task in doing (PROTOCOL §6)."),
         ("xs reviewed T12 approve|changes [--must-fix N]", "Record the verdict of the round and its must-fix findings."),
@@ -358,6 +359,9 @@ def state_of(evs):
             d["status"] = "landing"  # ledgers written before the rename say status=closed: the same state, in its new name
         if e["kind"] == "task.started":
             d.pop("orphan", None)
+        if e["kind"] == "task.detached":
+            d.pop("orphan", None)
+            d.pop("branch", None)
         if e["kind"] == "landed" and e["subj"] == "-":  # landed before its task was closed: the close finds it landed
             for o in out.values():
                 if o.get("branch") == e["kv"].get("branch") and o.get("status") == "doing":
@@ -1005,6 +1009,10 @@ def transition(args, kind, status, need_reason=False):
             die(f"{tid} is not a decision task: close it with xs close")
         if kind == "task.closed" and get(path, "type") == "decision":
             die(f"{tid} is a decision: close it with xs answer")
+        if kind == "task.detached":
+            if current not in ("doing", "blocked"):
+                die(f"{tid} is {current or 'todo'}: only a task in progress is detached from its branch")
+            new = "todo"
         if kind == "task.unblocked":
             if current != "blocked":
                 die(f"{tid} is not blocked")
@@ -3346,6 +3354,7 @@ def main(argv):
      "answer": cmd_answer,
      "block": lambda a: transition(a, "task.blocked", "blocked", need_reason=True),
      "unblock": lambda a: transition(a, "task.unblocked", ""),
+     "detach": lambda a: transition(a, "task.detached", "todo"),
      "drop": lambda a: transition(a, "task.dropped", "dropped", need_reason=True),
      "spec": cmd_spec,
      "review": cmd_review,

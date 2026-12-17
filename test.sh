@@ -879,4 +879,12 @@ git add -A && git commit -q -m specs && "$xs" migrate >/dev/null && ! grep -q '^
 repo oldclosed && "$xs" file "Waits" >/dev/null && "$xs" start T01 --branch oc1 >/dev/null || fail "oldclosed: setup failed"
 echo "2026-11-21T00:00:00Z project/oldclosed T01 task.closed status=closed by=forger" >> .xs/ledger/EVENTS.log
 "$xs" status T01 | grep -q '^T01: landing' || fail "a ledger with status=closed does not read as landing"
+# xs detach: a task off its branch, back to todo, so land of the branch closes the other tasks on it
+repo det && "$xs" file "Stays" >/dev/null && "$xs" file "Leaves" >/dev/null || fail "detach: setup failed"
+"$xs" start T01 --branch dt1 >/dev/null && "$xs" start T02 --branch dt1 >/dev/null || fail "detach: xs start failed"
+"$xs" detach T03 >/dev/null 2>&1 && fail "xs detach detached a task that does not exist"
+"$xs" detach T02 >/dev/null || fail "xs detach refused a task in progress"
+"$xs" status T02 | grep -q '^T02: todo$' || fail "a detached task is not todo with no branch: $("$xs" status T02)"
+"$xs" status T01 | grep -q '^T01: doing, branch dt1' || fail "xs detach touched the other task of the branch"
+"$xs" detach T02 >/dev/null 2>&1 && fail "xs detach detached a todo task"
 echo "test.sh: ok"
