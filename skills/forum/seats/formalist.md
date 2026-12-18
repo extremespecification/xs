@@ -33,4 +33,4 @@ What the user expects when the formal rule and the habit of the domain disagree:
 
 ## Owner
 
-Answer `OWNER: yes` only for a change to an accepted ADR or an invariant.
+Answer `OWNER: yes` only for a decision of an accepted ADR reversed, or an invariant removed or weakened. An addition or a clarification of an ADR is not one.

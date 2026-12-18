@@ -33,4 +33,4 @@ The cost of defending against a case that cannot happen here: the Pragmatist is 
 
 ## Owner
 
-Answer `OWNER: yes` only for a change to a rule of `THREAT_MODEL.md`, or an irreversible action that no rule authorizes.
+Answer `OWNER: yes` only for a rule of `THREAT_MODEL.md` relaxed, or an irreversible action that no rule authorizes.

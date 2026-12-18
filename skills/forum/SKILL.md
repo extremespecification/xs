@@ -35,24 +35,10 @@ Choose the seats by the kind of question: the first of the row at level 1, the t
 
 ## Models
 
-The person declares the models, because they depend on what that person can run: `$XS_HOME/forum.md`, by default `~/.xs/forum.md`, one line each.
-
-```
-- Model <name>: <headless command: the prompt on its input, the answer on its output> (family: <family>; reads: repo | brief)
-```
-
-For example:
-
-```
-- Model fable: claude -p --model fable --permission-mode plan (family: anthropic; reads: repo)
-- Model astra: codex exec -m gpt-6.3-astra -s read-only - (family: openai; reads: repo)
-- Model carbon: ~/.xs/seats/gemini.sh gemini-4-carbon (family: google; reads: brief)
-```
-
-XS names no model. Give each command its read-only mode: a seat edits nothing.
+XS names no model and says nothing of how to run one. Which models the person has, their families and how to reach them are in the person's preferences; read them there. A seat edits nothing.
 
 - **Assign** the seats to the models: as many families as possible, one seat per family before any family takes a second; the two seats of an opposite pair never on one family. Record the assignment.
-- **A model** whose command is missing, fails or gives no answer in ten minutes is absent: give its seat to another family, or leave the seat empty. Record it.
+- **A model** that is not available, fails, gives no answer in ten minutes or cuts its answer short is absent: give its seat to another family, or leave the seat empty. Record it.
 - **The forum sits** only on at least two families: at level 1, the seat's and yours; at level 2, among the three seats. With fewer there is no forum: the question goes to the owner, as in a repo without one.
 
 ## Levels
@@ -80,7 +66,7 @@ One brief, the same for every seat, complete in itself: a seat on a model that r
 - On a spec review: the spec whole, the ADRs it cites and the code it changes. The question: for each `R<n>` and `I<n>`, your reading in one sentence; then what is missing, what contradicts an ADR or another requirement, and the edge cases it leaves open, each with the fix you propose.
 - The answer format is `seats/answer.md`: the same for every seat, with the format of each round.
 
-Run the seats in parallel, each as `cat seats/<seat>.md seats/answer.md <brief> | <the model's command>`. A seat never sees another seat's answer in the first round.
+Run the seats in parallel. A seat never sees another seat's answer in the first round.
 
 ## Count
 
@@ -98,7 +84,9 @@ Only:
 
 1. **An ambiguity of the spec**: readings that change what a user or the domain observes, that the spec, the ADRs, `CONTEXT.md` and the code do not settle, and on which the forum stays split at level 2 after the second round.
 2. **A fact of the domain the sources do not hold**: a law, a contract, a customer's word.
-3. **A change to a rule**: an accepted ADR, an invariant, a prescriptive rule of `DESIGN.md` or `THREAT_MODEL.md`.
+3. **A rule reversed**: a decision of an accepted ADR turned to an option it rejected or to its opposite; an invariant removed or weakened; a requirement of a `ready` spec changed in what a user observes; a prescriptive rule of `DESIGN.md` or `THREAT_MODEL.md` relaxed.
+
+An addition, a clarification or an alignment of an ADR or of a `ready` spec is not a rule reversed: the forum decides it at level 2 when all three seats agree, each with high confidence. Record it as a new ADR that amends the old one (`xs adr <nnnn> amended`) or with `xs spec <id> deviated`, never by rewriting an accepted ADR.
 4. **An irreversible action** that no rule authorizes (`PROTOCOL.md` §6).
 
 And every question when no forum sits. Present each with the answers side by side, and the one the forum leaned to.
