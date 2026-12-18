@@ -13,7 +13,7 @@ One markdown file per work item: something to build, fix or decide. Work found o
 ```yaml
 ---
 title: A short sentence naming the work
-type: task            # task | bug | decision | prototype | definition
+type: task            # task | bug | decision | prototype
 priority: p2          # p0 | p1 | p2 | p3, set when the task is filed
 created: 2026-11-08
 source: ARCHITECTURE.md §5 Known limits   # where it came from: a doc section, a commit, a review, a session
@@ -38,7 +38,6 @@ tags: fiscal, pilot   # optional: free labels, comma-separated; `xs queue|next|s
   - `p2`: needed for the next release or the next feature of the core.
   - `p3`: structure, polish, later. The lead reviews p3 every week: promote it or close it.
 - `type: decision` is a question for the owner, not code. It closes with an ADR in `project/adr/`.
-- `type: definition` is the work that brings a draft spec to its readiness gate: it starts while the spec is a draft, and its Done is the spec `ready`.
 
 ## Body
 

@@ -28,7 +28,7 @@ HELP = [
         ("xs next [--tag TAG]", "List the tasks ready to start, p1 first, and the WIP in use."),
     ]),
     ("Tasks", [
-        ("xs file [--type task|bug|prototype|definition] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] \"title\"",
+        ("xs file [--type task|bug|prototype] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] \"title\"",
          "Create a task. --tag writes its `tags:` line, free labels that queue, next and status list by."),
         ("xs ask [--priority p0|p1|p2|p3] [--spec S03] [--tag a,b] \"question\"", "Create a decision task for the owner."),
         ("xs start T12 --branch t12-slug", "Claim T12 and create its worktree from main."),
@@ -93,8 +93,7 @@ HELP_NOTES = [
     ("Team", "When main has an upstream, xs pulls the ledger before each command and pushes it after. "
              "A rejected push undoes the commit, pulls and reruns the command."),
     ("Spec of a task", "A task that cites a spec starts when the spec is ready or done (a fix of what it states). "
-                       "A prototype, a decision or a definition starts while its spec is a draft. A prototype or a decision holds the spec's gate until settled; "
-                       "a definition brings the spec to its gate and holds nothing."),
+                       "A prototype or a decision starts while its spec is a draft, and holds the spec's gate until settled."),
     ("Chains", "A task with `after: T41` (comma-separated for several) is not ready until each one is done or dropped, "
                "or is doing or landing on the branch it starts on."),
     ("start --run", "Launch the \"Agent <agent>: <command>\" line of AGENTS.md in the worktree, with the brief as input "
@@ -112,7 +111,7 @@ import datetime as dt, fcntl, glob, json, os, re, shutil, subprocess, sys, textw
 LEDGER = os.environ.get("XS_LEDGER", "xs-ledger")
 LOG = "EVENTS.log"
 PRIO = {"p0": 0, "p1": 1, "p2": 2, "p3": 3}  # p0: an incident; it stops the line
-TYPES = ("task", "bug", "decision", "prototype", "definition")
+TYPES = ("task", "bug", "decision", "prototype")
 ATTRS = "EVENTS.log merge=union\nIDEAS.md merge=union\nlogs/*.md merge=union\n"
 HERE = os.path.dirname(os.path.realpath(__file__))
 # the tool's bookkeeping, one commit per command: unsigned, or every command would wait for a signing prompt
@@ -498,7 +497,7 @@ def file_task(args, kind):
     prio, spec, source = opt(args, "--priority", "p2"), opt(args, "--spec"), opt(args, "--source")
     tags = ", ".join(tags_of(opt(args, "--tag")))
     if typ not in TYPES or prio not in PRIO or len(args) != 1:
-        die('usage: xs file [--type task|bug|prototype|definition] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] "title"')
+        die('usage: xs file [--type task|bug|prototype] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] "title"')
     title = args[0]
     slug = "-".join(re.findall(r"[a-z0-9]+", title.lower())[:6]) or "task"
     fm = [f"title: {scalar(title)}", f"type: {typ}", f"priority: {prio}", f"created: {dt.date.today().isoformat()}"] + \
@@ -530,16 +529,15 @@ def ready(tid, path, branch=None):
 def spec_blocks(sid, typ):
     """Why the spec a task cites keeps it from starting, or ''.
     A prototype or a decision serves a spec still in draft: the owner chooses before approving it.
-    A definition is the work that brings a draft spec to its gate: settling its assumptions, ADRs and open items.
     A done spec is history: a task that cites it, such as a fix of R1, starts and leaves the spec as it is."""
     status = spec_status(sid)
-    if status == "ready" or status == "done" or (status == "draft" and typ in ("prototype", "decision", "definition")):
+    if status == "ready" or status == "done" or (status == "draft" and typ in ("prototype", "decision")):
         return ""
     if status == "dropped":
         return f"its spec {sid} was dropped: file the task without --spec, or cite the spec that replaces it"
     return (f"its spec {sid} is a draft: the owner approves it (xs spec {sid} approved \"what\") and xs spec {sid} ready "
-            f"runs the gate; a prototype the owner must see first is filed with --type prototype, "
-            f"the work that brings the spec to its gate with --type definition")
+            f"runs the gate; a prototype the owner must see first is filed with --type prototype. Writing the spec is no task: "
+            f"commit it on main")
 
 
 def after_open(path, branch=None):
@@ -3614,6 +3612,10 @@ def print_help(only=None):
     rows(HELP_NOTES, max(len(n) for n, _ in HELP_NOTES), lambda n: f"{bold}{n}{end}")
 
 
+ID_FIRST = {"start", "agent", "close", "answer", "block", "unblock", "detach", "drop", "spec", "review", "reviewed", "void",
+            "handoff", "takeover", "promote", "checked", "retire", "repeated", "recommend"}
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print_help()
@@ -3629,6 +3631,8 @@ def main(argv):
         die("not a git repo: run git init first")
     os.chdir(git("rev-parse", "--show-toplevel"))
     cmd, args = argv[0], argv[1:]
+    if cmd in ID_FIRST and args and re.fullmatch(r"(?i)[tsl]\d+", args[0]):  # t822 is T822, as in xs status
+        args = [args[0].upper()] + args[1:]
     {"init": lambda a: cmd_init(a, here),
      "migrate": cmd_migrate,
      "status": cmd_status,

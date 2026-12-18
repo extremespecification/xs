@@ -38,7 +38,7 @@ For a new or unclear UI or concept, build a prototype with at most four options 
 
 Live UI iteration with the owner is one task, not one task per change. Close it with screenshots at the target width and in both themes; record a new component or pattern in the design document.
 
-When bringing the spec to its gate is work of its own, file it with `xs file --type definition --spec S<nn>`: it starts while the spec is a draft. Never remove the `spec` of a task to get past `xs start`.
+Definition is not a task: write the spec and its ADRs yourself and commit them on `main` with explicit paths (`git commit -m "..." -- project/specs/S<nn>-*.md`), and record their state with `xs spec` and `xs adr`. File no task to write, change or bring a spec to its gate, and never remove the `spec` of a task to get past `xs start`.
 
 Launch no chain before the spec is `ready`.
 
