@@ -202,7 +202,7 @@ echo 'WIP limit: 2' > AGENTS.md && git commit -q -m wip -- AGENTS.md
 grep -q '^after: T02$' "$(git -C .xs/ledger show --name-only --format= HEAD | sed 's|^|.xs/ledger/|' | grep T03)" || fail "xs start did not commit the task's text"
 
 # the readiness gate: xs spec ready refuses a spec that fails one of its conditions, and names it
-mkdir -p project/specs project/adr && printf '# ADR 0009: a\n\n## Decision\n\nWe do a.\n' > project/adr/0009-a.md
+mkdir -p project/specs project/adr && printf '# ADR 0009: a\n\nArea: exports\n\n## Decision\n\nWe do a.\n\n## Alternatives\n\n- b: slower.\n' > project/adr/0009-a.md
 spec='---\nowner: test\n---\n\n## Outcome\n\nTotals match.\n\n## Requirements\n\n- R1: the export holds one row per order.\n\n## Invariants\n\n- I1: totals match. Why: money. Test: `S01 I1 totals match`.\n\n## Decisions\n\n- ADR 0009: a.\n\n## Open\n\n- pagination: task.\n'
 gate() { printf -- "$spec" | sed "$1" > project/specs/S01-a.md; out=$("$xs" spec S01 ready 2>&1) && fail "xs spec ready took a spec where $2"; grep -q "$3" <<<"$out" || fail "xs spec ready refused a spec where $2 for another reason: $out"; }
 gate 's/^Totals match.$//' "the outcome is empty" "Outcome"
@@ -329,11 +329,27 @@ git -C .xs/ledger ls-files --error-unmatch tasks/T02-second-task.patch >/dev/nul
 grep -q '^Dropped: folded into T05$' .xs/ledger/tasks/T02-second-task.md || fail "xs drop wrote no reason in the task"
 "$xs" next | grep -q '^T05 ' || fail "xs next left out a task whose after tasks are done or dropped"
 "$xs" start T05 --branch t05 >/dev/null || fail "xs start refused a task whose after tasks are done or dropped"
-# ADRs: the file is the decision and is never edited; its status, Built and Amended by are events
-printf '# We do x\n\n## Decision\n\nAccepted practice: x.\n' > project/adr/0001-we-do-x.md && sum=$(cksum < project/adr/0001-we-do-x.md)
+# ADRs: few, each owning an area, each a decision with alternatives; xs never edits the file; status, Built and Amended by are events
+printf '# We do y\n\n## Decision\n\nY.\n\n## Alternatives\n\n- z: no.\n' > project/adr/0002-we-do-y.md
+out=$("$xs" adr 0002 proposed 2>&1) && fail "xs adr proposed took an ADR with no area"
+grep -q 'names no area' <<<"$out" || fail "xs adr proposed refused an ADR with no area for another reason: $out"
+printf '# We do y\n\nArea: sync\n\n## Decision\n\nY.\n' > project/adr/0002-we-do-y.md
+out=$("$xs" adr 0002 proposed 2>&1) && fail "xs adr proposed took an ADR with no alternatives"
+grep -q 'no Alternatives' <<<"$out" || fail "xs adr proposed refused an ADR with no alternatives for another reason: $out"
+rm project/adr/0002-we-do-y.md
+printf '# We do x\n\nArea: Sync.\n\n## Decision\n\nAccepted practice: x.\n\n## Alternatives\n\n- w: no.\n' > project/adr/0001-we-do-x.md && sum=$(cksum < project/adr/0001-we-do-x.md)
 "$xs" adr 0001 proposed >/dev/null && "$xs" adr 0001 accepted "answering T05" >/dev/null
 "$xs" adr 0001 built "partly (T05)" >/dev/null && "$xs" adr 0001 built "yes (T05)" >/dev/null && "$xs" adr 0001 amended "ADR 0002 (y)" >/dev/null
 [ "$(cksum < project/adr/0001-we-do-x.md)" = "$sum" ] || fail "xs adr edited the ADR file"
+printf '# We do y\n\nArea: sync\n\n## Decision\n\nY.\n\n## Alternatives\n\n- z: no.\n' > project/adr/0002-we-do-y.md
+out=$("$xs" adr 0002 proposed 2>&1) && fail "xs adr proposed took a second ADR on the area of ADR-0001"
+grep -q 'ADR-0001 already owns the area "sync"' <<<"$out" || fail "xs adr proposed refused a second ADR on one area for another reason: $out"
+sed 's/^Area: sync$/Area: reports/' project/adr/0002-we-do-y.md > x && mv x project/adr/0002-we-do-y.md && cp AGENTS.md "$t/agents.bak"
+live=$(ls project/adr/*.md | grep -v 0002 | wc -l | tr -d ' ') && printf -- "- ADRs: at most $live\n" >> AGENTS.md
+out=$("$xs" adr 0002 proposed 2>&1) && fail "xs adr proposed went past the ADRs limit of AGENTS.md"
+grep -q "at most $live (AGENTS.md)" <<<"$out" || fail "xs adr proposed refused at the limit for another reason: $out"
+cp "$t/agents.bak" AGENTS.md && "$xs" adr 0002 proposed >/dev/null || fail "xs adr proposed refused an ADR with an area of its own: $("$xs" adr 0002 proposed 2>&1)"
+rm project/adr/0002-we-do-y.md
 grep -q ' ADR-0001 adr.accepted status=accepted note=answering_T05 by=test$' $L || fail "xs adr accepted wrote no event"
 grep -q ' ADR-0001 adr.built status=accepted built=yes_(T05) by=test$' $L || fail "xs adr built wrote no event"
 "$xs" status ADR-0001 | grep -q '^ADR-0001: accepted, built yes_(T05), amended ADR_0002_(y)' || fail "xs status did not show the ADR's state"

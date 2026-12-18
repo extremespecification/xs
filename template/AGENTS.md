@@ -38,6 +38,7 @@ Set by the owner from the project's earlier cycles; empty means none. `xs start`
 
 - WIP limit: <none | the number of tasks doing at once>
 - Spec approval: <owner | none> (`xs spec ready` asks for the owner's approval unless none)
+- ADRs: <none | at most N> (`xs adr proposed` refuses a new ADR past it: a decision goes into the ADR that owns its area)
 - Decisions: <owner | forum> (a question the spec does not settle goes to the owner, or first to the forum, on the models in each person's preferences: `skills/forum`)
 - Merge train: <local | github | gitlab> (`land` queues in the local integrator, or in the forge's merge queue or train)
 - Thresholds: <none | e.g. "lead time p90 under 24 h", "filed per closed under 1.2">

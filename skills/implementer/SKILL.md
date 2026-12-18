@@ -9,7 +9,7 @@ You build one task. The brief names the task, the worktree, the branch, the file
 
 ## Read first
 
-- `AGENTS.md`, the task whole, the spec with its requirements and invariants, its Log (`xs status S<nn>`), the ADRs it cites.
+- `AGENTS.md`, the task whole, the spec with its requirements and invariants, its Log (`xs status S<nn>`), the ADRs it cites. You never write an ADR: a decision you think one needs goes in point 5 of your report.
 - The Done sections of the preceding tasks of the chain.
 - On a UI task, where `AGENTS.md` declares a design tool: `DESIGN.md` and the tool's product file.
 

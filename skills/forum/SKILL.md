@@ -86,7 +86,7 @@ Only:
 2. **A fact of the domain the sources do not hold**: a law, a contract, a customer's word.
 3. **A rule reversed**: a decision of an accepted ADR turned to an option it rejected or to its opposite; an invariant removed or weakened; a requirement of a `ready` spec changed in what a user observes; a prescriptive rule of `DESIGN.md` or `THREAT_MODEL.md` relaxed.
 
-An addition, a clarification or an alignment of an ADR or of a `ready` spec is not a rule reversed: the forum decides it at level 2 when all three seats agree, each with high confidence. Record it as a new ADR that amends the old one (`xs adr <nnnn> amended`) or with `xs spec <id> deviated`, never by rewriting an accepted ADR.
+An addition, a clarification or an alignment of an ADR or of a `ready` spec is not a rule reversed: the forum decides it at level 2 when all three seats agree, each with high confidence. Edit it into the ADR that owns its area and record `xs adr <nnnn> amended "<section>: <what changed> (<commit>)"`, or record a spec's with `xs spec <id> deviated`. A new ADR only for an area no ADR owns.
 4. **An irreversible action** that no rule authorizes (`PROTOCOL.md` §6).
 
 And every question when no forum sits. Present each with the answers side by side, and the one the forum leaned to.
@@ -94,7 +94,7 @@ And every question when no forum sits. Present each with the answers side by sid
 ## Record
 
 - **File each question of level 1 or 2 first** as a decision task with `xs ask`: the record exists whoever answers it.
-- **Decided**: write in the task's Done section the seats and the models they ran on, each seat's decision, confidence and kill condition, the count and the minority. Then `xs answer T12 "forum L<level>: <decision> (<agreeing>/<present>, <families>)"` and `xs spec S<nn> noted "forum L<level> T12: <decision>; kill: <condition>"`. Write an ADR when the decision is one (`PROTOCOL.md` §3, Decisions).
+- **Decided**: write in the task's Done section the seats and the models they ran on, each seat's decision, confidence and kill condition, the count and the minority. Then `xs answer T12 "forum L<level>: <decision> (<agreeing>/<present>, <families>)"` and `xs spec S<nn> noted "forum L<level> T12: <decision>; kill: <condition>"`. When the decision belongs in an ADR, put it in the ADR that owns its area (`PROTOCOL.md` §3, Decisions).
 - **Reaches the owner**: leave the task open, with the answers written in it. It shows under Waiting for you.
 - **Report** each decided question to the owner in one line, after the fact, never as a question. The owner overturns one by answering it again; the change is a task.
 

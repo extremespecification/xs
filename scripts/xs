@@ -65,9 +65,10 @@ HELP = [
          "Append a dated line to the spec's Log (logs/S12.md in the ledger) and record the event."),
         ("xs adr list [proposed|accepted|...]", "List the ADRs with status, date and title; their state from the ledger, else from the file's head."),
         ("xs adr 0007 proposed|accepted|retired [\"line\"]",
-         "Record the status of an ADR as an event. The ADR file is never edited."),
+         "Record the status of an ADR as an event. proposed refuses an ADR with no Area of its own, "
+         "no Alternatives, or past the \"ADRs: at most N\" line of AGENTS.md."),
         ("xs adr 0007 built \"yes (T12)\"", "Record whether the ADR is built."),
-        ("xs adr 0007 amended \"ADR 0009 (what changed)\"", "Record the ADR that amended it."),
+        ("xs adr 0007 amended \"<section>: <what changed> (<commit>)\"", "Record a change made in the ADR's file once accepted."),
         ("xs release <name> [--commit <sha>]", "Record a release."),
         ("xs rollback <name> \"reason\"", "Record the rollback of a release."),
         ("xs incident open <slug> \"line\" [--sev 1|2|3|4]", "Open an incident."),
@@ -1304,20 +1305,54 @@ def cmd_adr_list(args):
                           if a["built"] or a["amended"] else "")] for a in shown]) if shown else print(paint("  none", "dim"))
 
 
+def adr_area(path):
+    """The area an ADR owns, from its "Area: ..." line above the first section, normalized; '' if none."""
+    with open(path, errors="replace") as fh:
+        for l in fh.read(4000).split("\n")[1:]:
+            if l.startswith("## "):
+                break
+            m = re.match(r"(?:\*\*)?Area(?:\*\*)?:\s*(.+)", l.strip(), re.I)
+            if m:
+                return " ".join(m.group(1).strip().rstrip(".").lower().split())
+    return ""
+
+
+def adr_blocks(num, path):
+    """Why an ADR may not be proposed, or '': few ADRs, each owning an area, each a decision with alternatives."""
+    area = adr_area(path)
+    if not area:
+        return 'it names no area: write "Area: <what it decides for>" under its title'
+    alt = re.search(r"^## Alternatives[^\n]*\n(.*?)(?=^## |\Z)", open(path, errors="replace").read(), re.M | re.S)
+    if not alt or not alt.group(1).strip():
+        return "it has no Alternatives section with the options it rejects: with none it describes, and belongs in ARCHITECTURE.md"
+    live = [a for a in all_adrs() if a["id"] != f"ADR-{num}" and a["status"] not in ("retired", "rejected", "superseded", "deprecated")]
+    for a in live:
+        if adr_area(a["file"]) == area:
+            return (f'{a["id"]} already owns the area "{area}": put the decision there and record '
+                    f'xs adr {a["id"][4:]} amended "<section>: <what changed>"')
+    cap = re.search(r"^- ADRs:\s*at most\s*(\d+)", open("AGENTS.md").read(), re.M | re.I) if os.path.exists("AGENTS.md") else None
+    if cap and len(live) >= int(cap.group(1)):
+        return f"{len(live)} ADRs already, at most {cap.group(1)} (AGENTS.md): put the decision in the ADR that owns its area"
+    return ""
+
+
 def cmd_adr(args):
-    """An ADR's file is its decision, never edited; its status, Built and Amended by are events."""
+    """An ADR's file is its decision; its status, Built and Amended by are events. A new ADR owns an area of its own."""
     if args[:1] == ["list"]:
         return cmd_adr_list(args[1:])
     kinds = ("proposed", "accepted", "amended", "built", "retired")
     if len(args) not in (2, 3) or args[1] not in kinds or (args[1] in ("amended", "built") and len(args) == 2) \
             or (args[1] == "built" and not re.match(r"(no|partly|yes)\b", args[2])):
         die('usage: xs adr 0007 proposed|accepted|retired ["line"], xs adr 0007 built "no|partly|yes (T12)", '
-            'or xs adr 0007 amended "ADR 0009 (what changed)"')
+            'or xs adr 0007 amended "<section>: <what changed> (<commit>)"')
     num, kind = re.sub(r"^ADR-?", "", args[0]), args[1]
     if not re.match(r"\d{4}$", num) or len(glob.glob(f"project/adr/{num}-*.md")) != 1:
         die(f"{args[0]}: no single ADR file in project/adr")
     line = args[2].rstrip(".") if len(args) == 3 else ""
     sid = f"ADR-{num}"
+    why = adr_blocks(num, glob.glob(f"project/adr/{num}-*.md")[0]) if kind == "proposed" else ""
+    if why:
+        die(f"{sid} cannot be proposed: {why}")
 
     def prepare():
         status = kind if kind in ("proposed", "accepted", "retired") else status_of(sid, "proposed")
