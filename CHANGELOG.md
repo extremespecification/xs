@@ -6,6 +6,9 @@ Every release of XS, newest first. The format follows [Keep a Changelog](https:/
 
 ### Method
 
+- The reviewer reads and runs nothing: no build, no copy of the tree, no test, lint or check, which the implementer ran and `land` runs in `CHECK_CHANGE`; a review takes two or three minutes. It runs on the fast model at the default effort, on the strongest at high effort on a critical task, and never on a weaker model than the implementer. On jetfisco eleven reviews of S03 took 7 to 96 minutes: they ran the whole suite and clippy, and rebuilt a copy of the tree from cold for each mutation check, round after round.
+- The Security brief: on a critical task, or one that crosses a trust boundary, a second reviewer on the strongest model reviews the same change for security alone, beside the first. It reads `THREAT_MODEL.md`, a project document of the sensitive areas, trust boundaries and security rules. A finding about security is `must-fix` when it breaks a rule that file records or traces a path from an input to a harm; otherwise a `should-fix` or a question to the owner.
+
 - `xs status S03 --tasks` shows the spec, then every task that cites it with status and branch, closed ones too.
 
 - Design tools ([guide](docs/design-tools.md)): a repo declares its design tool in `AGENTS.md`; the tool works inside the prototype and build tasks, writes `DESIGN.md` on the task branch, and its check runs in `CHECK_CHANGE` on rendered pages, failing only on mechanical findings. A rule of the look is not an invariant: a UI invariant is a rule whose breach harms the user whatever the taste, stated once in `S00`. A finding about the look is `must-fix` only when the check or `DESIGN.md` records it. The tool's commands that ask a person run only where the owner answers. E42, E43.

@@ -1,6 +1,6 @@
 # Working rules
 
-Rules for anyone working in this repo, human or agent. The repo follows Extreme Specification (XS). What <project> is lives in `README.md`, the architecture in `ARCHITECTURE.md`, the words we use in `CONTEXT.md`, the look in `DESIGN.md`; create each when first needed. This file holds rules only: knowledge goes in those files or in an ADR.
+Rules for anyone working in this repo, human or agent. The repo follows Extreme Specification (XS). What <project> is lives in `README.md`, the architecture in `ARCHITECTURE.md`, the words we use in `CONTEXT.md`, the look in `DESIGN.md`, the sensitive areas, trust boundaries and security rules in `THREAT_MODEL.md`; create each when first needed. This file holds rules only: knowledge goes in those files or in an ADR.
 
 ## Stack
 

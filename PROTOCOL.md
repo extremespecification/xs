@@ -80,7 +80,7 @@ XS is adopted in four levels. Each level is complete on its own. A project moves
 | Lead | strongest, one session | routes requests and discoveries, derives tasks from specs, briefs agents, verifies their work, lands it, reports | trusts a result it did not check |
 | Researcher | fast | answers neutral factual questions about existing code, with file and line | proposes a design |
 | Implementer | fast | builds one task in its own workspace, with tests, and runs the result; fixes the findings routed to patch | pushes, merges, touches `main` |
-| Reviewer | strongest, high effort | reads the diff without prior context, reports findings by severity; on a breaker brief, attempts to break the result | edits code |
+| Reviewer | fast, default effort; strongest at high effort on a critical task; never weaker than the implementer | reads the diff without prior context and runs nothing, reports findings by severity; on a security brief, reviews the same change for security alone; on a breaker brief, attempts to break the result | edits code |
 | Curator | strongest, its own session, unattended | reads the diff that made each memory entry stale and recommends to keep, amend or retire it (`xs recommend`, `xs propose --replaces`); proposes each correction of the owner that no session recorded; when its brief asks for a bootstrap, proposes at most ten items from git history: architecture questions, domain terms, tasks for rules no test binds | promotes or retires entries, edits `AGENTS.md`, `DESIGN.md` or `CONTEXT.md`, copies transcript text into the ledger, describes what the code does, edits code |
 
 `skills/researcher`, `skills/implementer` and `skills/reviewer` define the three agent roles; `adapters/<tool>/` holds what one tool needs beyond the standard, such as role definitions with their model and tools. The lead, the advisor and the curator run as skills, in separate sessions: the lead in the main session, because only the main session spawns agents; the advisor in a session of its own, because it converses with the owner; the curator in a session of its own, unattended, because its context starts empty each run.
@@ -141,7 +141,7 @@ The reference toolset keeps the ledger on `xs-ledger`, a branch with no history 
 
 ### Rules of the repo
 
-- **Keep `AGENTS.md` to numbered rules, one copy each.** Knowledge belongs in the project documents (`ARCHITECTURE.md`, `DESIGN.md`, `CONTEXT.md`, created when first needed) or in an ADR. (P2; level 1) Evidence (E17): a rules file of hundreds of lines; two copies of one invariant diverged.
+- **Keep `AGENTS.md` to numbered rules, one copy each.** Knowledge belongs in the project documents (`ARCHITECTURE.md`, `DESIGN.md`, `THREAT_MODEL.md`, `CONTEXT.md`, created when first needed) or in an ADR. (P2; level 1) Evidence (E17): a rules file of hundreds of lines; two copies of one invariant diverged.
 - **Let the design tool write `DESIGN.md` where the repo declares one.** It updates the file on the task branch, and the file reaches `main` with the code, through review and `land`. Tokens and components follow the build; a change to a prescriptive rule, a do or a don't, is a question to the owner in review. Anchor no entry of memory to `DESIGN.md`: every landing of UI would mark it stale. (P2; level 1) Evidence: none.
 - **State each rule with an observable trigger.** (P6; level 4) Evidence: none.
 - **Keep a rule that works. Remove a rule that a check now enforces.** An audit never lengthens the file. (P6; level 4) Evidence: none.
@@ -256,9 +256,11 @@ Approval of the spec is the principal human decision in XS, at any hour: a spec 
 
 ### Review
 
-- **Review every change with an agent that did not write it**, on a stronger model, read-only. (P3; level 1) Evidence (E29): reviews found must-fix bugs the tests had missed.
+- **Review every change with an agent that did not write it**, on a model no weaker than the implementer's, and the strongest on a critical task, read-only. (P3; level 1) Evidence (E29): reviews found must-fix bugs the tests had missed.
 - **Triage each finding before fixing.** Reproduce it; rate it `must-fix`, `should-fix` or `nit`; route it: patch, defer to a task, or ask the owner. Dismiss a finding only with a written reason. (P3; level 1) Evidence: none.
 - **Rate a finding about the look by what records it.** A failure of the design check, or a deviation from `DESIGN.md`, is `must-fix`. An opinion that `DESIGN.md` does not record is a `nit` or a question to the owner, never `must-fix`. A change to a prescriptive rule of `DESIGN.md` is a question to the owner. (P1, P4; level 1) Evidence (E42).
+- **Review a critical change, or one that crosses a trust boundary, a second time for security alone**, by another reviewer on the strongest model, beside the first: the Security brief. (P3; level 1) Evidence: none.
+- **Rate a finding about security by the path it traces.** A breach of a rule of `THREAT_MODEL.md`, or a path from an input the change reaches to data or an action its sender must not reach, is `must-fix`. A risk with no such path is a `should-fix` or a question to the owner, never `must-fix`. A change to a rule of `THREAT_MODEL.md` is a question to the owner. (P1, P4; level 1) Evidence: none.
 - **Stop after five review rounds on one change.** A fifth round with must-fix findings indicates a defect in the spec: return to Definition. When the owner is not there to answer, block the rest of the chain and continue with another chain. From level 3 the lead records each round with `xs review <task>` and its verdict with `xs reviewed <task> approve|changes --must-fix <n>`: `xs` counts the rounds, so the fifth is read from the ledger, not remembered. (P4; level 1) Evidence (E21) shows the loops; the limit was three, from BMAD, and is not measured: the owner raised it to five on 28 November 2026, after three rounds left reviewable changes blocked with one must-fix each.
 
 ### Gate

@@ -29,6 +29,12 @@ Implement <task id and its five words> in <repo>.
 
 Review branch <branch> in <worktree> against <base>, for <task id and its five words> (<task path>).
 
+## Security (reviewer, strongest model, high effort)
+
+Spawn it beside the Reviewer, on the same commit, when the task is critical or crosses a trust boundary (`skills/lead/SKILL.md`, step 3 of §5).
+
+Review branch <branch> in <worktree> against <base> for security, for <task id and its five words> (<task path>). Exposed here: <the input, endpoint, permission, data or action the change touches>. <Read `THREAT_MODEL.md`. | The repo has no `THREAT_MODEL.md`.>
+
 ## Fix (implementer)
 
 Fix these findings on <branch> in <worktree>:
