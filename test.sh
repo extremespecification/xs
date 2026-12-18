@@ -316,6 +316,7 @@ grep -q ' L02 correction.repeated' $L || fail "xs repeated wrote no event"
 "$xs" checked L02 "lint: no-new-factory-run" >/dev/null
 grep -q 'L02' AGENTS.md && fail "xs checked left the entry in AGENTS.md"
 git commit -q -m "L02 checked" -- AGENTS.md
+"$xs" propose --kind security --anchor a.txt --evidence "T04 review" "Log no tax code" | grep -q ': proposed to the owner of THREAT_MODEL.md$' || fail "xs propose --kind security did not go to THREAT_MODEL.md"
 "$xs" idea "a chart of the core numbers" >/dev/null && grep -q '^- [0-9-]* a chart of the core numbers (owner)$' .xs/ledger/IDEAS.md || fail "xs idea wrote no line"
 # chain order: a task with after: waits until each task it names is done or dropped
 "$xs" file "Fifth task" >/dev/null && sed -i.bak 's/^priority:/after: T04, T02\npriority:/' .xs/ledger/tasks/T05-fifth-task.md && rm .xs/ledger/tasks/T05-fifth-task.md.bak
@@ -696,7 +697,7 @@ repo prio
 grep -qx 'title: "Restore main: the gate is red"' .xs/ledger/tasks/T02-restore-main-the-gate-is-red.md || fail "xs file left a title with ': ' unquoted, which YAML reads as a mapping"
 grep -qx 'title: Slow export' .xs/ledger/tasks/T01-slow-export.md || fail "xs file quoted a plain title"
 
-# the spec a task cites: a prototype or a decision serves a draft spec, and holds its gate until settled;
+# the spec a task cites: a prototype or a decision serves a draft spec, and holds its gate until settled; a definition starts on it and holds nothing;
 # a build task waits for ready; a fix of a done spec starts and leaves the spec done
 repo specgate && mkdir -p project/specs
 printf -- '---\nowner: test\n---\n\n## Outcome\n\nLogin.\n\n## Requirements\n\n- R1: a user logs in.\n\n## Open\n\n- layout: prototype task.\n' > project/specs/S01-login.md
@@ -708,13 +709,15 @@ git add project && git commit -q -m S01 -- project
 out=$("$xs" start T02 --branch t02 2>&1) && fail "xs start took a build task of a draft spec"
 grep -q 'S01 is a draft' <<<"$out" || fail "xs start refused a build task of a draft spec for another reason: $out"
 "$xs" start T01 --branch t01 >/dev/null || fail "xs start refused a prototype of a draft spec: $("$xs" start T01 --branch t01 2>&1)"
+"$xs" file --type definition --spec S01 "S01 defined to the gate" >/dev/null
+"$xs" start T03 --branch t03-def >/dev/null || fail "xs start refused a definition of a draft spec: $("$xs" start T03 --branch t03-def 2>&1)"
 "$xs" spec S01 approved "the outcome and R1" >/dev/null
 out=$("$xs" spec S01 ready 2>&1) && fail "xs spec ready took a spec whose prototype is open"
 grep -q 'prototype T01 is doing' <<<"$out" || fail "xs spec ready refused a spec with an open prototype for another reason: $out"
 "$xs" drop T01 "the owner chose option B" >/dev/null && "$xs" spec S01 ready >/dev/null || fail "xs spec ready refused a spec whose prototype is settled: $("$xs" spec S01 ready 2>&1)"
-"$xs" drop T02 "built elsewhere" >/dev/null && "$xs" spec S01 done >/dev/null || fail "xs spec done refused a ready spec"
+"$xs" drop T03 "S01 is ready" >/dev/null && "$xs" drop T02 "built elsewhere" >/dev/null && "$xs" spec S01 done >/dev/null || fail "xs spec done refused a ready spec"
 "$xs" file --type bug --spec "S01 R1" "Login fails with an uppercase email" >/dev/null
-"$xs" start T03 --branch t03 >/dev/null || fail "xs start refused a fix of a done spec: $("$xs" start T03 --branch t03 2>&1)"
+"$xs" start T04 --branch t04 >/dev/null || fail "xs start refused a fix of a done spec: $("$xs" start T04 --branch t04 2>&1)"
 "$xs" status S01 | grep -q '^S01: done' || fail "a fix reopened its done spec"
 
 # xs install links the skills, the adapters and the hook once; xs init keeps every file a repo already has, and creates the ledger

@@ -17,7 +17,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 
 | Command | Does |
 |---|---|
-| `xs file [--type task\|bug\|prototype] [--priority p0\|p1\|p2\|p3] [--spec "S03 R2"] [--source TEXT] [--tag a,b] "title"` | files a task; `--tag` writes its `tags:` line. |
+| `xs file [--type task\|bug\|prototype\|definition] [--priority p0\|p1\|p2\|p3] [--spec "S03 R2"] [--source TEXT] [--tag a,b] "title"` | files a task; `--tag` writes its `tags:` line. |
 | `xs ask [--priority …] [--spec …] [--tag a,b] "question"` | files a decision task for the owner. |
 | `xs next [--tag TAG]` | the tasks ready to start, p1 first, and the WIP in use. |
 | `xs status --tag TAG` | the open tasks that carry the tag. |

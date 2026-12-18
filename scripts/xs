@@ -28,7 +28,7 @@ HELP = [
         ("xs next [--tag TAG]", "List the tasks ready to start, p1 first, and the WIP in use."),
     ]),
     ("Tasks", [
-        ("xs file [--type task|bug|prototype] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] \"title\"",
+        ("xs file [--type task|bug|prototype|definition] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] \"title\"",
          "Create a task. --tag writes its `tags:` line, free labels that queue, next and status list by."),
         ("xs ask [--priority p0|p1|p2|p3] [--spec S03] [--tag a,b] \"question\"", "Create a decision task for the owner."),
         ("xs start T12 --branch t12-slug", "Claim T12 and create its worktree from main."),
@@ -75,7 +75,7 @@ HELP = [
     ]),
     ("Memory (PROTOCOL §3): the agent proposes, the owner promotes", [
         ("xs idea [--source TEXT] \"idea\"", "Append a dated line to IDEAS.md in the ledger."),
-        ("xs propose --kind rule|design|knowledge --anchor PATH --evidence TEXT [--to FILE] [--scope S] [--replaces L3] \"entry\"",
+        ("xs propose --kind rule|design|security|knowledge --anchor PATH --evidence TEXT [--to FILE] [--scope S] [--replaces L3] \"entry\"",
          "Propose a memory entry. --replaces gives the amended text of a stale entry; promoting it retires L3."),
         ("xs recommend L3 holds|retire \"why\"", "Record the curator's recommendation on a stale entry. xs queue shows it."),
         ("xs promote L3", "Accept an entry: write it in its destination, marked (L3). On a stale entry, confirm that it still holds."),
@@ -93,7 +93,8 @@ HELP_NOTES = [
     ("Team", "When main has an upstream, xs pulls the ledger before each command and pushes it after. "
              "A rejected push undoes the commit, pulls and reruns the command."),
     ("Spec of a task", "A task that cites a spec starts when the spec is ready or done (a fix of what it states). "
-                       "A prototype or a decision starts while its spec is a draft, and holds the spec's gate until settled."),
+                       "A prototype, a decision or a definition starts while its spec is a draft. A prototype or a decision holds the spec's gate until settled; "
+                       "a definition brings the spec to its gate and holds nothing."),
     ("Chains", "A task with `after: T41` (comma-separated for several) is not ready until each one is done or dropped, "
                "or is doing or landing on the branch it starts on."),
     ("start --run", "Launch the \"Agent <agent>: <command>\" line of AGENTS.md in the worktree, with the brief as input "
@@ -111,7 +112,7 @@ import datetime as dt, fcntl, glob, json, os, re, shutil, subprocess, sys, textw
 LEDGER = os.environ.get("XS_LEDGER", "xs-ledger")
 LOG = "EVENTS.log"
 PRIO = {"p0": 0, "p1": 1, "p2": 2, "p3": 3}  # p0: an incident; it stops the line
-TYPES = ("task", "bug", "decision", "prototype")
+TYPES = ("task", "bug", "decision", "prototype", "definition")
 ATTRS = "EVENTS.log merge=union\nIDEAS.md merge=union\nlogs/*.md merge=union\n"
 HERE = os.path.dirname(os.path.realpath(__file__))
 # the tool's bookkeeping, one commit per command: unsigned, or every command would wait for a signing prompt
@@ -497,7 +498,7 @@ def file_task(args, kind):
     prio, spec, source = opt(args, "--priority", "p2"), opt(args, "--spec"), opt(args, "--source")
     tags = ", ".join(tags_of(opt(args, "--tag")))
     if typ not in TYPES or prio not in PRIO or len(args) != 1:
-        die('usage: xs file [--type task|bug|prototype] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] "title"')
+        die('usage: xs file [--type task|bug|prototype|definition] [--priority p0|p1|p2|p3] [--spec S03] [--source TEXT] [--tag a,b] "title"')
     title = args[0]
     slug = "-".join(re.findall(r"[a-z0-9]+", title.lower())[:6]) or "task"
     fm = [f"title: {scalar(title)}", f"type: {typ}", f"priority: {prio}", f"created: {dt.date.today().isoformat()}"] + \
@@ -529,14 +530,16 @@ def ready(tid, path, branch=None):
 def spec_blocks(sid, typ):
     """Why the spec a task cites keeps it from starting, or ''.
     A prototype or a decision serves a spec still in draft: the owner chooses before approving it.
+    A definition is the work that brings a draft spec to its gate: settling its assumptions, ADRs and open items.
     A done spec is history: a task that cites it, such as a fix of R1, starts and leaves the spec as it is."""
     status = spec_status(sid)
-    if status == "ready" or status == "done" or (status == "draft" and typ in ("prototype", "decision")):
+    if status == "ready" or status == "done" or (status == "draft" and typ in ("prototype", "decision", "definition")):
         return ""
     if status == "dropped":
         return f"its spec {sid} was dropped: file the task without --spec, or cite the spec that replaces it"
     return (f"its spec {sid} is a draft: the owner approves it (xs spec {sid} approved \"what\") and xs spec {sid} ready "
-            f"runs the gate; a prototype the owner must see first is filed with --type prototype")
+            f"runs the gate; a prototype the owner must see first is filed with --type prototype, "
+            f"the work that brings the spec to its gate with --type definition")
 
 
 def after_open(path, branch=None):
@@ -2469,7 +2472,7 @@ def train_print(o):
 
 # --- memory -------------------------------------------------------------------------------------------------------
 
-DEST = {"rule": "AGENTS.md", "design": "DESIGN.md", "knowledge": "CONTEXT.md"}
+DEST = {"rule": "AGENTS.md", "design": "DESIGN.md", "security": "THREAT_MODEL.md", "knowledge": "CONTEXT.md"}
 ELSEWHERE = {"preference": "write it in your person's preferences: the only entry an agent writes directly",
              "decision": "a decision is the owner's: xs ask", "idea": "xs idea", "status": "status lives in a task: xs file"}
 
@@ -2507,7 +2510,7 @@ def cmd_propose(args):
     if kind in ELSEWHERE:
         die(f"a {kind} is not proposed: {ELSEWHERE[kind]}")
     if kind not in DEST or not anchor or not evidence or len(args) != 1:
-        die('usage: xs propose --kind rule|design|knowledge --anchor PATH --evidence TEXT [--to FILE] [--scope S] [--replaces L3] "entry"')
+        die('usage: xs propose --kind rule|design|security|knowledge --anchor PATH --evidence TEXT [--to FILE] [--scope S] [--replaces L3] "entry"')
     slug = "-".join(re.findall(r"[a-z0-9]+", args[0].lower())[:6]) or "entry"
 
     def prepare():
@@ -2702,7 +2705,7 @@ def cmd_search(args):
         die('usage: xs search "words"')
     terms = {w for w in re.findall(r"\w{3,}", args[0].lower())}
     files = [f for g in ("project/specs/*.md", "project/adr/*.md", lpath("tasks", "T*.md"), lpath("learnings", "L*.md"),
-                         lpath("logs", "*.md"), lpath("IDEAS.md"), "AGENTS.md", "DESIGN.md", "CONTEXT.md", "ARCHITECTURE.md")
+                         lpath("logs", "*.md"), lpath("IDEAS.md"), "AGENTS.md", "DESIGN.md", "THREAT_MODEL.md", "CONTEXT.md", "ARCHITECTURE.md")
              for f in glob.glob(g)]
     hits = []
     for f in files:

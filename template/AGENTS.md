@@ -25,7 +25,7 @@ A change lands when `make check` is green on the integrator's round, rebased on 
 11. **No real personal or customer data in the repo.** Fixtures and evals are invented, and data an agent generates is checked by another agent before it is committed.
 12. **Commits**: author <name and email>; trailers <none | Co-Authored-By ...>; signing <on | off for agents>. Message: <style, e.g. a conventional prefix, a sentence saying the behaviour, the task id>.
 13. **A task's state changes only through `xs`**: `file`, `start` (the coordinator only), `close` (when its Done section holds the proof), `block`, `drop`. State is the ledger's events: read it with `xs status`; never write a `status:` line or edit `EVENTS.log`.
-14. **What you learn is classified before it is written.** Write directly only a preference of your person. Propose a rule, a design rule (unless a design tool writes `DESIGN.md`) or knowledge with `xs propose`, with its anchor and evidence; the owner promotes it. A line marked `(L<nn>, stale: ...)` is unverified until its owner confirms it.
+14. **What you learn is classified before it is written.** Write directly only a preference of your person. Propose a rule, a design rule (unless a design tool writes `DESIGN.md`), a security rule or knowledge with `xs propose`, with its anchor and evidence; the owner promotes it. A line marked `(L<nn>, stale: ...)` is unverified until its owner confirms it.
 15. **A rule of the look is not an invariant.** It goes to `DESIGN.md`, and the design check enforces it. A UI invariant is a rule whose breach harms the user whatever the taste (overlapping text, keyboard reach, contrast), stated once in `S00` and tested over every screen at once.
 
 ## Scopes
@@ -38,6 +38,7 @@ Set by the owner from the project's earlier cycles; empty means none. `xs start`
 
 - WIP limit: <none | the number of tasks doing at once>
 - Spec approval: <owner | none> (`xs spec ready` asks for the owner's approval unless none)
+- Decisions: <owner | forum> (a question the spec does not settle goes to the owner, or first to the forum, on the models each person declares in `~/.xs/forum.md`: `skills/forum`)
 - Merge train: <local | github | gitlab> (`land` queues in the local integrator, or in the forge's merge queue or train)
 - Thresholds: <none | e.g. "lead time p90 under 24 h", "filed per closed under 1.2">
 

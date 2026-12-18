@@ -158,7 +158,7 @@ Each level is complete on its own. Move up when its symptom appears, never by ca
 | [`PROTOCOL.md`](PROTOCOL.md) | the method: seven principles, eleven sections, each rule with its level and evidence |
 | [`EVIDENCE.md`](EVIDENCE.md) | the observations the rules cite |
 | [`docs/`](docs/README.md) | the guides, one page per phase, with a worked example |
-| `skills/` | the sessions you run (`lead`, `advisor`, `retro`, `curator`) and the roles they hand work to (`researcher`, `implementer`, `reviewer`) |
+| `skills/` | the sessions you run (`lead`, `advisor`, `retro`, `curator`), the roles they hand work to (`researcher`, `implementer`, `reviewer`) and the `forum` that decides in your place |
 | `scripts/xs` | the only writer of the ledger |
 | `scripts/land`, `scripts/where`, `scripts/flow`, `scripts/next-id` | landing, what is not on `main`, the numbers, the next free id |
 | `adapters/` | `claude-code/`: role definitions, the `guard` hook and the `lifecycle` hook; `hook`: the same guard and lifecycle for Codex, Cursor, Devin CLI and Antigravity ([adapters/README.md](adapters/README.md)) |
