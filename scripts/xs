@@ -20,6 +20,10 @@ HELP = [
         ("xs overview [--json] [--once] [--every SECONDS] [--hours N]",
          "Watch the factory live: agents, the integrator's queue, what landed or was ejected lately, open tasks, "
          "what waits for the owner. --once prints it as text (as does a pipe); --json for a dashboard."),
+        ("xs train [--last N] [--json] [--watch [--every SECONDS]]",
+         "Show only the integrator, like a CI: the branches in the gate and those waiting, with their task, what the gate runs "
+         "now, the last landings and ejections with run and lead time (a forge's merge queue too, as xs sync records them). "
+         "--watch redraws it in place until q; --json adds the rounds done."),
         ("xs queue [--tag TAG]", "List what waits for the owner: open questions and proposals. With --tag, only the open questions that carry the tag."),
         ("xs next [--tag TAG]", "List the tasks ready to start, p1 first, and the WIP in use."),
     ]),
@@ -1960,7 +1964,7 @@ def overview_data(hours=24):
 
 def ago(at, nowt):
     try:
-        s = int((nowt - dt.datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds())
+        s = max(0, int((nowt - dt.datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds()))
     except ValueError:
         return at
     return f"{s // 86400}d" if s >= 86400 else f"{s // 3600}h" if s >= 3600 else f"{s // 60}m" if s >= 60 else f"{s}s"
@@ -2198,6 +2202,269 @@ def cmd_overview(args):
         overview_print(overview_data(hours))
     else:
         overview_tui(hours, every)
+
+
+def process_tree(root):
+    """The commands running under a pid, outermost first: [(pid, elapsed, command)]. ps only: nothing is written."""
+    r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,etime=,command="], capture_output=True, text=True)
+    rows, kids = {}, {}
+    for line in r.stdout.splitlines():
+        m = re.match(r"\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)", line)
+        if m:
+            rows[int(m[1])] = (m[3], m[4])
+            kids.setdefault(int(m[2]), []).append(int(m[1]))
+    out, todo = [], list(kids.get(root, []))
+    while todo:
+        k = todo.pop(0)
+        out.append((k, *rows[k]))
+        todo += kids.get(k, [])
+    return out
+
+
+def tail_lines(path, n=4):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 8192))
+            text = f.read().decode(errors="replace")
+    except OSError:
+        return []
+    return [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", l).strip() for l in text.splitlines() if l.strip()][-n:]
+
+
+def clip(line, width):
+    """A line cut to `width` visible cells, its colour codes kept whole and closed."""
+    out, n = [], 0
+    for tok in re.findall(r"\x1b\[[0-9;]*m|.", line):
+        if tok.startswith("\x1b"):
+            out.append(tok)
+        elif n < width:
+            out.append(tok)
+            n += 1
+    return "".join(out) + ("\x1b[0m" if "\x1b" in line else "")
+
+
+def train_watch(last, every):
+    """xs train --watch: the same view redrawn in place on the alternate screen, q quits, r refreshes now. It never exits
+    on its own: a frame that fails (git busy, a file mid-write) keeps the last good one with the error under it, and a
+    SIGTERM, SIGHUP or Ctrl-C puts the terminal back as it was. Read only."""
+    import contextlib, io, select, signal, termios, tty as ttymod
+    if not (sys.stdout.isatty() and sys.stdin.isatty()):
+        die("xs train --watch needs a terminal: piped, use xs train")
+
+    class Screen(io.StringIO):
+        def isatty(self):
+            return not os.environ.get("NO_COLOR")
+    fd, saved = sys.stdin.fileno(), termios.tcgetattr(sys.stdin.fileno())
+    body, err = "", ""
+
+    def stop(*_):
+        raise KeyboardInterrupt
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+
+    def frame():
+        nonlocal body, err
+        global _state
+        try:
+            _state = None
+            buf = Screen()
+            with contextlib.redirect_stdout(buf):
+                train_print(train_data(last))
+            body, err = buf.getvalue(), ""
+        except (Exception, SystemExit) as x:
+            err = f"could not refresh ({type(x).__name__}: {x}): retrying"
+        cols, rows = shutil.get_terminal_size((100, 24))
+        foot = paint(err, "red") if err else paint(f"every {every:g}s · updated {time.strftime('%H:%M:%S')} · q quits, r refreshes", "dim")
+        lines = [clip(l, cols - 1) for l in body.splitlines()][:max(rows - 2, 1)]
+        sys.__stdout__.write("\x1b[H" + "".join(l + "\x1b[K\n" for l in lines) + "\x1b[J" + f"\x1b[{rows};1H" + clip(foot, cols - 1))
+        sys.__stdout__.flush()
+    try:
+        sys.__stdout__.write("\x1b[?1049h\x1b[?25l")
+        ttymod.setcbreak(fd)
+        due, size = 0.0, None
+        while True:
+            now_, now_size = time.time(), shutil.get_terminal_size((100, 24))
+            if now_ >= due or now_size != size:
+                frame()
+                due, size = time.time() + every, now_size
+            if select.select([sys.stdin], [], [], 0.25)[0]:
+                key = os.read(fd, 16).decode(errors="ignore")
+                if key[:1] in ("q", "Q"):
+                    break
+                if key[:1] in ("r", "R"):
+                    due = 0.0
+    except KeyboardInterrupt:
+        pass
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        sys.__stdout__.write("\x1b[?25h\x1b[?1049l")
+        sys.__stdout__.flush()
+
+
+def train_data(last=5):
+    """The integrator and nothing else, read only: its lock, queue and round in the git dir, the processes the gate runs,
+    the gate's log, the rounds already done, and the landings and ejections of the ledger (the forge's too: xs sync)."""
+    now = dt.datetime.now(dt.timezone.utc)
+    iso = lambda ts: dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    qdir = os.path.join(common(), "xs-queue")
+    queued = []
+    for name in sorted(os.listdir(qdir)) if os.path.isdir(qdir) else []:
+        path = os.path.join(qdir, name)
+        if re.match(r"\d+-", name) and os.path.isfile(path):
+            branch, _, keep, tip = (open(path).read().split("\n") + [""] * 4)[:4]
+            at = iso(os.path.getmtime(path))
+            queued.append(dict(branch=branch, tip=tip[:9], keep=keep == "keep", queued_at=at,
+                               waiting_s=int((now - dt.datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds())))
+    def tasks_of(branch):
+        """The tasks a branch carries, by the ledger's branch, else by the T-number in its name; only the few queued are read."""
+        ids = [i for i, d in state().items() if re.match(r"T\d+$", i) and d.get("branch") == branch]
+        m = TASK_IN_NAME.search(branch)
+        if not ids and m:
+            ids = [f"T{int(m.group(1))}"]
+        out = []
+        for i in sorted(ids, key=lambda i: int(i[1:])):
+            files = glob.glob(lpath("tasks", f"{i}-*.md"))
+            if files:
+                out.append(dict(id=i, title=get_line(files[0], "title")))
+        return out
+    for q in queued:
+        q["tasks"] = tasks_of(q["branch"])
+    lock = os.path.join(common(), "xs-integrate.lock")
+    pid, since = None, ""
+    try:
+        pid = int(open(os.path.join(lock, "pid")).read())
+        os.kill(pid, 0)
+        since = iso(os.path.getmtime(lock))
+    except (OSError, ValueError):
+        pid = None
+    cur = None  # the round in progress: only while an integrator lives, or the file is a leftover
+    try:
+        cur = json.load(open(os.path.join(qdir, "round")))
+    except (OSError, ValueError):
+        pass
+    if cur and pid is None:
+        cur = None
+    if cur:
+        cur["running_s"] = int((now - dt.datetime.fromisoformat(cur["at"].replace("Z", "+00:00"))).total_seconds())
+        cur["processes"] = [dict(pid=k, elapsed=e, command=c) for k, e, c in process_tree(pid)][:60] if pid else []
+        cur["log_tail"] = tail_lines(cur["log"]) if cur.get("log") else []
+        cur["tasks"] = {b: tasks_of(b) for b in cur["branches"]}
+        cur["compilers"] = sum(1 for p in cur["processes"] if re.search(r"\brustc\b|\bcc1\b|\btsc\b|\bclang\b", p["command"]))
+        cur["waiting_next"] = [q["branch"] for q in queued if q["branch"] not in cur["branches"]]
+        for q in queued:
+            q["state"] = ("in the gate" if cur["phase"] == "gate" else "being built") if q["branch"] in cur["branches"] else "waits"
+    else:
+        for q in queued:
+            q["state"] = "waits"
+    known = {}
+    try:
+        for line in open(os.path.join(qdir, "rounds.jsonl")):
+            r = json.loads(line)
+            known[r["log"]] = r
+    except (OSError, ValueError):
+        pass
+    rounds = list(known.values())
+    rounds.sort(key=lambda g: g["at"])
+    secs = sorted(g["seconds"] for g in rounds)
+    outcomes = [dict(at=e["at"], kind="landed" if e["kind"] == "landed" else "ejected", task=e["subj"] if e["subj"] != "-" else "",
+                     branch=e["kv"].get("branch", ""), commit=e["kv"].get("commit", ""), reason=e["kv"].get("reason", ""),
+                     by=e["kv"].get("by", ""))
+                for e in events() if e["kind"] in ("landed", "land.ejected")]
+    landings = {(r["branch"], r["commit"]): r["at"] for r in outcomes if r["kind"] == "landed"}  # a branch with three tasks is one landing
+    when = [dt.datetime.fromisoformat(a_.replace("Z", "+00:00")) for a_ in landings.values()]
+    stats = dict(last_hour=sum(1 for w in when if now - w < dt.timedelta(hours=1)),
+                 last_24h=sum(1 for w in when if now - w < dt.timedelta(hours=24)), total=len(when))
+    outcomes = collapse(outcomes)
+    t = lambda at: dt.datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
+    for r in outcomes:
+        r["exec_s"] = r["lead_s"] = None
+        if r["kind"] != "landed":
+            continue
+        end = t(r["at"])
+        own = [g for g in rounds if r["branch"] in g["branches"] and t(g["at"]) + g["seconds"] <= end + 5]
+        g = own[-1] if own else None
+        if g:
+            r["exec_s"] = g["seconds"]
+            if g.get("queued", {}).get(r["branch"]):
+                r["lead_s"] = max(0, round(end - t(g["queued"][r["branch"]])))
+    return dict(at=now.strftime("%Y-%m-%dT%H:%M:%SZ"), running=pid is not None, pid=pid, running_since=since,
+                stalled=pid is None and bool(queued), queued=queued, round=cur, landed=stats, recent=outcomes[-last:][::-1],
+                gate=dict(runs=len(rounds), median_s=secs[len(secs) // 2] if secs else None, max_s=secs[-1] if secs else None,
+                          last=rounds[-last:][::-1]))
+
+
+def cmd_train(args):
+    """xs train [--last N] [--json]: the integrator alone, like a CI: its state, the round it runs now (branches, phase, the
+    commands and the log's last lines), the queue with each branch's wait, the rounds done with their result, and the last
+    landings and ejections (the forge's merge queue included, as xs sync records them)."""
+    usage = "usage: xs train [--last N] [--json] [--watch [--every SECONDS]]"
+    last, every = int(opt(args, "--last", "5") or 5), float(opt(args, "--every", "2") or 2)
+    rest = [a_ for a_ in args if a_ not in ("--json", "--watch")]
+    for flag in ("--last", "--every"):
+        if flag in rest:
+            i = rest.index(flag)
+            rest = rest[:i] + rest[i + 2:]
+    if rest or ("--json" in args and "--watch" in args):
+        die(usage)
+    if "--watch" in args:
+        return train_watch(last, max(every, 0.5))
+    o = train_data(last)
+    if "--json" in args:
+        print(json.dumps(o, indent=2))
+        return
+    train_print(o)
+
+
+def train_print(o):
+    """One list of branches, the round's first; what the gate runs now in one line, its log in one more; what landed."""
+    nowt = dt.datetime.fromisoformat(o["at"].replace("Z", "+00:00"))
+    dur = lambda s: f"{s // 3600}h{s % 3600 // 60:02d}m" if s >= 3600 else f"{s // 60}m{s % 60:02d}s" if s >= 60 else f"{s}s"
+    cut = lambda text, n: text if len(text) <= n else text[:max(n - 1, 0)] + "…"
+    c, q, g = o["round"], o["queued"], o["gate"]
+    state = ("▲ stalled", "red bold") if o["stalled"] else ("● running", "green bold") if o["running"] else ("○ idle", "dim")
+    head = [paint(state[0], state[1])]
+    if o["running"]:
+        n = len(c["branches"]) if c else 0
+        head.append(f"{n} in the gate" + (f", {len(q) - n} waiting" if len(q) > n else "") if c else f"{len(q)} waiting")
+        head.append(paint(f"{len(c['processes'])} processes" + (f", {c['compilers']} compiling" if c["compilers"] else ""), "dim") if c else "")
+    elif o["stalled"]:
+        head.append(f"{len(q)} waiting " + paint("(no integrator runs: xs integrate in the main checkout)", "dim"))
+    if g["median_s"] is not None:
+        head.append(paint(f"gate median {dur(g['median_s'])}", "dim"))
+    print("  ".join(h for h in head if h))
+    if q:
+        rows = []
+        for x in [x for x in q if x["state"] != "waits"] + [x for x in q if x["state"] == "waits"]:
+            mine = x["state"] != "waits"
+            rows.append(dict(mine=mine, task=", ".join(t["id"] for t in x["tasks"]) or "no task", has=bool(x["tasks"]), branch=x["branch"],
+                             when=(f"gate {dur(c['running_s'])}" if c and c["phase"] == "gate" else "building") if mine else f"waiting {dur(x['waiting_s'])}",
+                             title="; ".join(t["title"] for t in x["tasks"])))
+        w = [3] + [max(len(r[k]) for r in rows) for k in ("task", "branch", "when")]  # the marker column is as wide as now and log
+        room = max(term_width() - (2 + sum(w) + 8), 20)
+        print()
+        for i, r in enumerate(rows):
+            print("  " + paint("▸".ljust(w[0]) if r["mine"] else " " * w[0], "yellow") + "  " + paint(r["task"].ljust(w[1]), "bold" if r["has"] else "dim")
+                  + "  " + paint(r["branch"].ljust(w[2]), "bold" if r["mine"] else "") + "  " + paint(r["when"].ljust(w[3]), "yellow" if r["mine"] else "dim")
+                  + "  " + paint(cut(r["title"], room), "dim"))
+            if c and r["mine"] and (i + 1 == len(rows) or not rows[i + 1]["mine"]):  # under the round's last branch
+                work = [p for p in c["processes"] if not re.search(r"rustc|\bsleep\b|^\(|build_script|^\S*(sh|zsh|bash) -", p["command"])]
+                if work:
+                    cmd = [x for x in work[-1]["command"].split() if not x.startswith("-")]  # the command and its words, no flags
+                    print("  " + paint("now".ljust(w[0]), "dim") + "  " + cut(" ".join([os.path.basename(cmd[0])] + [os.path.basename(x) for x in cmd[1:4]]), term_width() - 10))
+                if c["log_tail"]:
+                    print("  " + paint("log".ljust(w[0]), "dim") + "  " + paint(cut(c["log_tail"][-1], term_width() - 10), "dim"))
+    L = o["landed"]
+    print("\n" + paint("Landed", "bold") + paint(f"  {L['last_hour']} in the last hour · {L['last_24h']} in 24h · {L['total']} in all", "dim"))
+    if not o["recent"]:
+        print("  nothing yet")
+    table([[(f"{ago(r['at'], nowt)} ago", "dim"),
+            ("landed" if r["kind"] == "landed" else "ejected " + r["reason"], "green" if r["kind"] == "landed" else "red bold"),
+            (r["task"] or "no task", "bold" if r["task"] else "dim"), r["branch"],
+            (" · ".join(x for x in (f"run {dur(r['exec_s'])}" if r["exec_s"] is not None else "",
+                                    f"lead {dur(r['lead_s'])}" if r["lead_s"] is not None else "",
+                                    "forge" if r["by"] == "forge" else "", f"x{r['times']}" if r.get("times", 1) > 1 else "") if x), "dim")]
+           for r in o["recent"]])
 
 
 # --- memory -------------------------------------------------------------------------------------------------------
@@ -2657,7 +2924,21 @@ def cmd_integrate(args):
         outcome(e, f"ejected {reason}\n{detail}\n")
         say(f"ejected {e['branch']}: {reason}. {detail}")
 
+    rfile, rlog = os.path.join(qdir, "round"), os.path.join(qdir, "rounds.jsonl")
+
+    def mark(**kw):
+        """What the round does now, for xs train: a file in the git dir, gone when the round ends."""
+        open(rfile, "w").write(json.dumps(dict(kw, at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), pid=os.getpid())))
+
     def round_(entries):
+        try:
+            return _round(entries)
+        finally:
+            if os.path.exists(rfile):
+                os.remove(rfile)
+
+    def _round(entries):
+        mark(phase="building", branches=[e["branch"] for e in entries], gate=gate)
         reset()
         base, picked = run("rev-parse", "HEAD").stdout.strip(), []
         for e in entries:
@@ -2686,12 +2967,19 @@ def cmd_integrate(args):
             return True
         logf = os.path.join(logs, f"gate-{time_ns()}.log")
         say(f"{gate}, on {' '.join(e['branch'] for e in picked)}")
+        names = [e["branch"] for e in picked]
+        mark(phase="gate", branches=names, gate=gate, log=logf, queued=[e["branch"] for e in entries])
+        t0 = time_ns()
         green = subprocess.run(["bash", "-c", gate], cwd=tw, stdout=open(logf, "w"), stderr=subprocess.STDOUT).returncode == 0
+        iso = lambda ts: dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        open(rlog, "a").write(json.dumps(dict(at=iso(t0 / 1e9), seconds=round((time_ns() - t0) / 1e9), branches=names,
+                                              queued={e["branch"]: iso(os.path.getmtime(e["file"])) for e in picked if os.path.exists(e["file"])},
+                                              result="green" if green else "red", log=os.path.basename(logf))) + "\n")
         if not green:
             if len(picked) == 1:
                 eject(picked[0], "red", f"the gate failed: {logf}")
                 return True
-            return round_(picked[:len(picked) // 2])  # the rest waits for the next round
+            return _round(picked[:len(picked) // 2])  # the rest waits for the next round
         stale, touched = stale_marks(base, tw)  # memory entries whose anchor the round changed: their mark is content, on main
         if touched:
             run("add", "--", *touched)
@@ -3345,6 +3633,7 @@ def main(argv):
      "ask": lambda a: file_task(a, "question.asked"),
      "next": cmd_next,
      "overview": cmd_overview,
+     "train": cmd_train,
      "start": cmd_start,
      "agent": cmd_agent,
      "sync": cmd_sync,

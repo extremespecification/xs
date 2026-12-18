@@ -164,6 +164,14 @@ CHECK=true "$here/scripts/land" >/dev/null || fail "land refused T01"
 cd "$t/xsr"
 [ "$(git log -1 --format=%s main)" = "T01 done" ] && [ "$(git rev-list --count "$main0..main")" = 1 ] || fail "main received more than the work"
 grep -qE ' T01 landed status=done on=main commit=[0-9a-f]+ branch=t01 by=land$' $L || fail "the integrator wrote no landed event"
+"$xs" train --json | python3 -c '
+import json, sys
+o = json.load(sys.stdin)
+r = o["gate"]["last"][0]
+assert r["result"] == "green" and "t01" in r["branches"] and o["round"] is None, o
+l = o["recent"][0]
+assert l["kind"] == "landed" and l["exec_s"] is not None and l["lead_s"] is not None and l["lead_s"] >= l["exec_s"], l
+' || fail "xs train lacks the round the integrator ran, its branches or its result"
 "$xs" status T01 | grep -q '^T01: done' || fail "a landed task is not done"
 "$xs" start T02 --branch t02 >/dev/null || fail "xs start refused once the WIP was free"
 # the lead records each review round and its verdict: the tool counts the rounds (S12 R3, R4)
@@ -415,6 +423,38 @@ assert any(a["task"] == "T06" for a in o["agents"]) and o["backlog"]["counts"].g
 assert "T06" in o["backlog"]["doing_idle"] or any(a["task"] == "T06" for a in o["active"]), o
 ' || fail "xs overview --json lacks the integrator, the agent or the task"
 [ "$(git -C .xs/ledger rev-parse HEAD)" = "$before" ] || fail "xs overview wrote to the ledger"
+# train: the integrator alone, as text and as JSON; it writes nothing
+out=$("$xs" train) && grep -q '^○ idle' <<<"$out" && grep -q '^Landed' <<<"$out" || fail "xs train: $out"
+"$xs" train --last 3 --json | python3 -c '
+import json, sys
+o = json.load(sys.stdin)
+assert o["running"] is False and o["stalled"] is False and o["queued"] == [] and len(o["recent"]) <= 3, o
+assert set(o["landed"]) == {"last_hour", "last_24h", "total"} and o["landed"]["total"] >= o["landed"]["last_24h"] >= o["landed"]["last_hour"], o["landed"]
+' || fail "xs train --json lacks the integrator's state or its history"
+[ "$(git -C .xs/ledger rev-parse HEAD)" = "$before" ] || fail "xs train wrote to the ledger"
+# train --watch on a terminal: draws, q quits with the screen and the cursor back, a SIGTERM does the same
+python3 - "$xs" <<'PY' || fail "xs train --watch did not draw, or left the terminal changed"
+import os, pty, select, signal, sys, time
+for how in ("q", "term"):
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execv(sys.executable, [sys.executable, sys.argv[1], "train", "--watch", "--every", "1"])
+    buf, end = b"", time.time() + 2.5
+    while time.time() < end:
+        if select.select([fd], [], [], 0.1)[0]:
+            buf += os.read(fd, 65536)
+    os.write(fd, b"q") if how == "q" else os.kill(pid, signal.SIGTERM)
+    end = time.time() + 1.5
+    while time.time() < end:
+        if select.select([fd], [], [], 0.1)[0]:
+            try:
+                buf += os.read(fd, 65536)
+            except OSError:
+                break
+    _, st = os.waitpid(pid, 0)
+    t = buf.decode(errors="replace")
+    assert os.waitstatus_to_exitcode(st) == 0 and "\x1b[?1049h" in t and "\x1b[?1049l" in t and "\x1b[?25h" in t and "q quits" in t, (how, t[-300:])
+PY
 # the watchdog: each tool's own session files say what its agent does, read from a fake home, nothing written
 fh="$t/fakehome" && w1="$t/wt-claude" && w2="$t/wt-codex" && w3="$t/wt-gemini" && w4="$t/wt-devin" && w5="$t/wt-codexsub" && mkdir -p "$w1" "$w2" "$w3" "$w4" "$w5"
 HOME="$fh" python3 - "$xs" "$t" <<'PY' || fail "the watchdog misread a tool's sessions"

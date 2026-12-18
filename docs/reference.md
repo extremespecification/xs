@@ -75,6 +75,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `xs where [--preflight]` | worktrees, branches, tasks and files not on `main`; `--preflight` adds the checks before leaving a team running. In zsh, `where` is a builtin: use `xs where`. |
 | `land [--queue] [--keep] [--dry-run]` | from a worktree: closes the branch's tasks in progress and delivers the branch to the integrator, or to the forge's merge train. `--keep` delivers a step: closes no task, keeps the branch. A branch no task names refuses, unless `--no-task`. |
 | `xs integrate` | the integrator; `land` starts it. |
+| `xs train [--last N] [--json] [--watch [--every S]]` | the integrator alone, read only, like a CI: its state, the branches in the gate and those waiting, each with its task, what the gate runs now and the last line of its log, the last landings and ejections with run time and lead time (a forge's merge queue included, as `xs sync` records them). `--json` adds the rounds done, with result and duration. `--watch` redraws it in place every 2 seconds (q quits, r refreshes); a failed frame keeps the last good one and retries, and a SIGTERM or Ctrl-C restores the terminal. |
 | `xs sync` | with a forge's merge train: records as landed the closed tasks the forge merged, and as ejected, with the reason, those whose request it holds back (`gh` or `glab`). |
 | `flow [--since D] [--until D] [--prompts N] [--explain]` | the seven core numbers, with their coverage. |
 | `next-id S\|ADR` | the next free spec or ADR number across every branch and remote. |
