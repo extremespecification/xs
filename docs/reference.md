@@ -45,7 +45,8 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `xs spec S12 ready\|done\|dropped` | a spec's status; `ready` runs the readiness gate, `done` closes only a `ready` spec and checks its invariant tests on `main`; a `done` or `dropped` spec never reopens. |
 | `xs spec S12 approved\|deviated\|noted "line"` | a dated line in the spec's Log, with its event. |
 | `xs adr list [proposed\|accepted\|…]` | the ADRs with status, date and title; the state from the ledger, else from the file's head in a repo that never migrated. |
-| `xs adr 0007 proposed\|accepted\|retired ["line"]`, `xs adr 0007 built "…"`, `xs adr 0007 amended "…"` | an ADR's status, as events; `proposed` refuses an ADR with no `Area:` of its own, no `## Alternatives`, or past `ADRs: at most N`; `amended` records a change edited into an accepted ADR. |
+| `xs adr 0007 proposed\|accepted\|retired ["line"]`, `xs adr 0007 built "…"`, `xs adr 0007 amended "…"` | an ADR's status, as events; `proposed` refuses an ADR with no `Area:` of its own, no `## Alternatives`, or past `ADRs: at most N`; `amended` records a change edited into an accepted ADR; `built "yes (check: <name>)"` names the check that enforces it. |
+| `xs adr audit [--days 14]` | lists the ADRs to bring to the owner: no area, an area shared, cited nowhere outside `project/adr`, accepted and not built after the days, built with no check. |
 | `xs release NAME [--commit SHA]`, `xs rollback NAME "reason"` | a release and its rollback. |
 | `xs incident open SLUG "line" [--sev 1\|2\|3\|4]`, `xs incident resolve SLUG` | an incident and its severity (default 2; the scale is in [PROTOCOL §7](../PROTOCOL.md#7-landing)), for the time to restore. |
 
@@ -100,6 +101,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 |---|---|---|
 | `CHECK_CHANGE` | `make check-change`, if the Makefile has it | what a branch passes at delivery |
 | `CHECK_GATE` | `make check` | what each round passes before `main` moves (`CHECK` is its old name) |
+| `CHECK_DOCS` | `make check-docs`, if the Makefile has it | what a green round passes in place of the gate when `main` gained only specs and ADRs under it |
 | `CHECK_RELEASE` | none | what `main` passes before a release |
 | `FORGET_BUILD` | `make forget-build`, if the Makefile has it | what the integrator runs in a landed worktree just before removing it, to free what the repo keeps outside it (a build folder); its failure never stops the removal |
 | `MAIN` | `main` | the base branch |

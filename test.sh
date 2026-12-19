@@ -355,6 +355,13 @@ grep -q ' ADR-0001 adr.built status=accepted built=yes_(T05) by=test$' $L || fai
 "$xs" status ADR-0001 | grep -q '^ADR-0001: accepted, built yes_(T05), amended ADR_0002_(y)' || fail "xs status did not show the ADR's state"
 "$xs" adr 0099 accepted >/dev/null 2>&1 && fail "xs adr took an unknown ADR"
 "$xs" adr 0001 built "maybe" >/dev/null 2>&1 && fail "xs adr took a Built: outside no|partly|yes"
+# xs adr audit: what the curator brings to the owner; a cited ADR built with a check is not listed
+out=$("$xs" adr audit)
+grep -q '^ADR-0001 built with no check that enforces it$' <<<"$out" || fail "xs adr audit missed an ADR built with no check: $out"
+grep -q '^ADR-0001 cited by no spec, code or open task$' <<<"$out" || fail "xs adr audit missed an ADR cited nowhere: $out"
+echo 'per ADR 0001' > cites.txt && git add cites.txt && git commit -q -m cite -- cites.txt && "$xs" adr 0001 built "yes (check: one-sync)" >/dev/null
+out=$("$xs" adr audit) && grep -q '^ADR-0001 ' <<<"$out" && fail "xs adr audit listed a cited ADR built with a check: $out"
+git rm -q cites.txt && git commit -q -m uncite -- cites.txt && "$xs" adr 0001 built "yes (T05)" >/dev/null
 # xs adr list: the state from the ledger, else from the file's head in a repo that never migrated; overview waits on a proposed one
 printf '# ADR 0003: we do z\n\nProposed on 12 December 2026 by the advisor. **Not accepted.**\n\n## Decision\n\nZ.\n' > project/adr/0003-we-do-z.md
 out=$("$xs" adr list) && grep -q '^ADR-0001 accepted [0-9-]* We do x (built yes_(T05)) (amended ADR_0002_(y))$' <<<"$out" \
@@ -629,6 +636,32 @@ rm -rf "$common/xs-integrate.lock"
 CHECK_GATE="echo run >> $t/runs; $xs file 'filed during the gate' >/dev/null" "$xs" integrate >/dev/null 2>&1 || fail "the integrator failed while a task was filed"
 [ $(( $(wc -l < "$t/runs") - before )) = 1 ] || fail "a task filed during the gate made the round run the gate again"
 [ -f a6.txt ] && [ -f a7.txt ] && [ -f a8.txt ] || fail "the integrator did not land the batch"
+# main gains a spec or an ADR while the gate runs, as whoever designs commits them there: the round goes on top of it
+# and runs CHECK_DOCS, not the gate again; code on main, a red CHECK_DOCS or the same document in the round rebuild it
+cat > "$t/design.sh" <<'EOF'
+echo run >> "$T/runs"
+[ -f "$T/once-$1" ] || { touch "$T/once-$1" && cd "$T/q" && mkdir -p "$(dirname "$2")" && echo "$1" >> "$2" && git add "$2" && git commit -q -m "design $1" -- "$2"; }
+EOF
+design() {  # design BRANCH PATH CHECK_DOCS [COMMAND]: deliver BRANCH, then integrate while its gate commits PATH on main, once
+  mkdir "$common/xs-integrate.lock" && echo $$ > "$common/xs-integrate.lock/pid"; deliver "$1" "echo a > $1.txt; ${4:-}"; rm -rf "$common/xs-integrate.lock"
+  before=$(wc -l < "$t/runs")
+  out=$(T=$t CHECK_GATE="bash $t/design.sh $1 $2" CHECK_DOCS="$3" "$xs" integrate 2>&1) || fail "xs integrate failed while main gained $2: $out"
+  gates=$(( $(wc -l < "$t/runs") - before ))
+}
+design d1 project/specs/S09-x.md "echo docs >> $t/docs"
+[ "$gates" = 1 ] && grep -q 'specs and ADRs only (project/specs/S09-x.md): the round goes on top of it, echo docs .* green, no new gate' <<<"$out" ||
+  fail "a spec committed on main during the gate made the round run the gate again ($gates runs): $out"
+[ "$(git log -2 --format=%s main | paste -sd, -)" = "d1,design d1" ] && [ -f d1.txt ] && grep -q docs "$t/docs" || fail "the round did not land on top of the spec, or CHECK_DOCS did not run"
+design d2 project/adr/0009-x.md ""
+[ "$gates" = 1 ] && [ -f d2.txt ] || fail "an ADR committed on main during the gate, with no CHECK_DOCS, made the round run the gate again ($gates runs): $out"
+design d3 code3.txt ""
+[ "$gates" = 2 ] && [ -f d3.txt ] || fail "code committed on main during the gate did not rebuild the round ($gates runs): $out"
+design d4 project/adr/0009-x.md false
+[ "$gates" = 2 ] && grep -q 'false fails on top of it: the round runs the gate again' <<<"$out" && [ -f d4.txt ] ||
+  fail "a red CHECK_DOCS did not make the round run the gate again ($gates runs): $out"
+design d5 project/specs/S09-x.md "" "echo branch > project/specs/S09-x.md"
+grep -q 'ejected d5: conflict. rebase d5 on main and resolve: project/specs/S09-x.md' <<<"$out" && [ ! -f d5.txt ] ||
+  fail "a round that changes the spec main gained during the gate was not ejected as a conflict: $out"
 out=$("$xs" where) || fail "xs where failed"
 grep -q '_integrate  *integrator' <<<"$out" || fail "where did not label the integrator's worktree"
 deliver b9 'echo a > a9.txt'   # no lock held: land --queue starts an integrator in the background

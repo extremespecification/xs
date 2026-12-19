@@ -67,7 +67,9 @@ HELP = [
         ("xs adr 0007 proposed|accepted|retired [\"line\"]",
          "Record the status of an ADR as an event. proposed refuses an ADR with no Area of its own, "
          "no Alternatives, or past the \"ADRs: at most N\" line of AGENTS.md."),
-        ("xs adr 0007 built \"yes (T12)\"", "Record whether the ADR is built."),
+        ("xs adr 0007 built \"yes (T12)\"", "Record whether the ADR is built; \"yes (check: <name>)\" names the check that enforces it."),
+        ("xs adr audit [--days 14]", "List the ADRs to bring to the owner: no area, an area shared, cited nowhere outside project/adr, "
+         "accepted and not built after the days, built with no check."),
         ("xs adr 0007 amended \"<section>: <what changed> (<commit>)\"", "Record a change made in the ADR's file once accepted."),
         ("xs release <name> [--commit <sha>]", "Record a release."),
         ("xs rollback <name> \"reason\"", "Record the rollback of a release."),
@@ -1336,10 +1338,56 @@ def adr_blocks(num, path):
     return ""
 
 
+def adr_audit(days=14):
+    """The ADRs the curator brings to the owner: proposed or accepted ones with no area, an area another owns, no
+    citation outside project/adr, accepted and not built after `days`, or built with no check that enforces them."""
+    live = [a for a in all_adrs() if a["status"] in ("proposed", "accepted")]
+    areas = {}
+    for a in live:
+        areas.setdefault(adr_area(a["file"]), []).append(a["id"])
+    open_tasks = [t for t in tasks() if status_of(ident(t)) in ("todo", "doing", "blocked")]
+    today = dt.date.today()
+    out = []
+    for a in live:
+        num, area = a["id"][4:], adr_area(a["file"])
+        if not area:
+            out.append((a["id"], "no area"))
+        elif len(areas[area]) > 1:
+            out.append((a["id"], f'shares the area "{area}" with ' + ", ".join(i for i in areas[area] if i != a["id"])))
+        pat = rf"adr[ _/-]?{num}([^0-9]|$)"
+        cited = [f for f in git("grep", "-l", "-i", "-E", pat, "--", ".", ":!project/adr", check=False).splitlines() if f]
+        cited += [t for t in open_tasks if re.search(pat, open(t, errors="replace").read(), re.I)]
+        if not cited:
+            out.append((a["id"], "cited by no spec, code or open task"))
+        if a["status"] == "accepted":
+            try:
+                age = (today - dt.date.fromisoformat(a["date"])).days if a["date"] else None
+            except ValueError:
+                age = None
+            if not a["built"].startswith("yes") and age is not None and age > days:
+                out.append((a["id"], f"accepted {age} days ago, built {a['built'] or 'no'}"))
+            elif a["built"].startswith("yes") and "check" not in a["built"]:
+                out.append((a["id"], "built with no check that enforces it"))
+    return out
+
+
+def cmd_adr_audit(args):
+    days = opt(args, "--days", "14")
+    if args or not days.isdigit():
+        die("usage: xs adr audit [--days 14]")
+    rows = adr_audit(int(days))
+    for i, why in rows:
+        print(f"{i} {why}")
+    if not rows:
+        print("no ADR to bring to the owner")
+
+
 def cmd_adr(args):
     """An ADR's file is its decision; its status, Built and Amended by are events. A new ADR owns an area of its own."""
     if args[:1] == ["list"]:
         return cmd_adr_list(args[1:])
+    if args[:1] == ["audit"]:
+        return cmd_adr_audit(args[1:])
     kinds = ("proposed", "accepted", "amended", "built", "retired")
     if len(args) not in (2, 3) or args[1] not in kinds or (args[1] in ("amended", "built") and len(args) == 2) \
             or (args[1] == "built" and not re.match(r"(no|partly|yes)\b", args[2])):
@@ -2862,7 +2910,8 @@ def cmd_integrate(args):
     A round puts every queued branch, in order, on top of main in a worktree of its own. A branch that conflicts
     is ejected. CHECK_GATE (default: make check) runs once on the whole round. Green: main moves to it by
     fast-forward, a compare-and-swap that fails if main moved meanwhile, and the round is rebuilt (three times
-    at most). Red: the first half is tried alone and the rest waits for the next round, down to the one branch
+    at most); when main gained only specs and ADRs, the round goes on top of them and CHECK_DOCS runs in place
+    of the gate. Red: the first half is tried alone and the rest waits for the next round, down to the one branch
     that fails, which is ejected with its log. The queue entry pins the commit land saw: while the round is
     built, a branch whose ref no longer points to it (moved or deleted after land) is ejected as moved, and the
     round is rebuilt without it; a round picks the pinned commits, never what the ref holds later. After landing,
@@ -2923,6 +2972,31 @@ def cmd_integrate(args):
 
     def run(*a, cwd=tw):
         return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True)
+
+    def carry(base):
+        """Main moved under a green round. When it gained only specs and ADRs, which whoever designs commits on main
+        and the gate does not build, put the round on top of it and run only CHECK_DOCS (default: make check-docs,
+        if the Makefile has it) instead of the gate again. Return the new base, or None to rebuild the round."""
+        now = git("rev-parse", main)
+        if now == base or run("merge-base", "--is-ancestor", base, now).returncode:
+            return None  # main did not move forward: its checkout has changes, or it was rewritten
+        files = run("diff", "--name-only", base, now).stdout.split()
+        if not all(f.startswith(("project/specs/", "project/adr/")) for f in files):
+            return None
+        commits = run("rev-list", "--reverse", f"{base}..HEAD").stdout.split()
+        run("reset", "-q", "--hard", now)
+        if commits and run("cherry-pick", "--allow-empty", "--keep-redundant-commits", *commits).returncode:
+            run("cherry-pick", "--abort")
+            return None  # the round changes the same document: the rebuild ejects it as a conflict
+        cmd = os.environ.get("CHECK_DOCS", "")
+        if not cmd and subprocess.run(["make", "-n", "check-docs"], cwd=tw, capture_output=True).returncode == 0:
+            cmd = "make check-docs"
+        if cmd and subprocess.run(["bash", "-c", cmd], cwd=tw, capture_output=True).returncode:
+            say(f"main moved under the round with {len(files)} document(s) and {cmd} fails on top of it: the round runs the gate again")
+            return None
+        say(f"main moved under the round with specs and ADRs only ({', '.join(files[:3])}{'…' if len(files) > 3 else ''}): "
+            f"the round goes on top of it" + (f", {cmd} green" if cmd else "") + ", no new gate")
+        return now
 
     def forget_build(wt):
         """Before a worktree goes, let the repo free what it keeps outside it: FORGET_BUILD (default: make forget-build, if the Makefile has it). Never stops the removal."""
@@ -3020,9 +3094,10 @@ def cmd_integrate(args):
         if touched:
             run("add", "--", *touched)
             run("commit", "-q", "-m", "land: mark stale entries", "--", *touched)
-        r = run("merge", "--ff-only", "-q", run("rev-parse", "HEAD").stdout.strip(), cwd=main_wt)
-        if r.returncode:
-            return False  # main moved under the round: rebuild it
+        while run("merge", "--ff-only", "-q", run("rev-parse", "HEAD").stdout.strip(), cwd=main_wt).returncode:
+            base = carry(base)
+            if not base:
+                return False  # main moved under the round: rebuild it
         head = git("rev-parse", "--short", main)
         lines = [ev(t, "landed", status="done" if t != "-" else None, on=main, commit=head, branch=e["branch"], by="land")
                  for e in picked for t in tasks_closed(e["branch"])]

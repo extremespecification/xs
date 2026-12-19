@@ -32,6 +32,7 @@ What changes: files, docs, and the tasks opened to do it (T<nn>, T<nn>).
 - The file holds no state. Once accepted, a changed or added decision is edited into the file, in a commit that names it, and recorded with `xs adr <NNNN> amended "<section>: <what changed> (<commit>)"`. A section no longer in force is marked retired, not deleted. A decision reversed is the owner's.
 - `xs adr <NNNN> proposed` refuses an ADR with no `Area:`, an area another ADR owns, no `## Alternatives`, or one past the `ADRs: at most N` line of `AGENTS.md`.
 - Its state is events in the ledger: `xs adr <NNNN> proposed|accepted|retired ["line"]`, `xs adr <NNNN> built "no|partly|yes (T<nn>)"` and `xs adr <NNNN> amended "<section>: <what changed> (<commit>)"`. `xs status ADR-<NNNN>` prints it.
+- Where a lint, an architecture test or an import rule can enforce the decision, write it and record `xs adr <NNNN> built "yes (check: <name>)"`. `xs adr audit` lists the ADRs built with no check, cited nowhere, sharing an area, or accepted and long unbuilt; the curator brings them to the owner.
 - An accepted decision is not yet built. Until `xs adr <NNNN> built "yes (...)"` is recorded, code must not rely on the decision; write it in the future tense ("the profile will carry …").
 - A decision task (`type: decision`, in the ledger's `tasks/`) closes with its ADR.
 - Search the ADRs before a structural change. If code and an ADR disagree, one of them is a bug: say which.
