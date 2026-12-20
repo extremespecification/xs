@@ -2,7 +2,7 @@
 
 Result: a team that works for hours while no person answers, with the same flow as by day, and a one-page report when the owner returns.
 
-The rules are in [PROTOCOL §9](../PROTOCOL.md#9-leaving-the-factory-running). The procedure is the section "Leaving the team running" of `skills/lead/SKILL.md`. The flow is [Build and land](build-and-land.md), unchanged: every branch reaches `main` through `land`, and a spec waits for the owner's approval at any hour (unless `AGENTS.md` says `Spec approval: none`). What changes when nobody answers:
+The rules are in [PROTOCOL §9](../PROTOCOL.md#9-leaving-the-factory-running). The procedure is the section "Leaving the team running" of `skills/lead/SKILL.md`. The flow is [Build and land](build-and-land.md), unchanged: every branch reaches `main` through `land`, and a spec waits for the owner's approval at any hour (unless `xs.toml` says `specs.approval = "none"`). What changes when nobody answers:
 
 | | Someone answers | Nobody answers |
 |---|---|---|

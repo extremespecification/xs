@@ -49,7 +49,7 @@ for: Lin
 
 The merge gate stays autonomous: a pull request merges when the [merge gate](../PROTOCOL.md#gate) holds.
 
-- Write `- Merge train: github` (or `gitlab`) in `AGENTS.md`. `land` pushes the branch, opens the pull or merge request and queues it in the forge's merge queue or train; `xs sync` records what the forge merged and what it held back ([Build and land](build-and-land.md#with-a-forge)). A review by the forge's own agent, such as GitLab Duo's, can be the independent review of the merge gate: its unresolved findings count as `must-fix` until the lead triages them. Enable the merge queue (GitHub) or merge trains (GitLab) on `main`, with rebase merges.
+- Set `merge_train = "github"` (or `"gitlab"`) under `[land]` in `xs.toml`. `land` pushes the branch, opens the pull or merge request and queues it in the forge's merge queue or train; `xs sync` records what the forge merged and what it held back ([Build and land](build-and-land.md#with-a-forge)). A review by the forge's own agent, such as GitLab Duo's, can be the independent review of the merge gate: its unresolved findings count as `must-fix` until the lead triages them. Enable the merge queue (GitHub) or merge trains (GitLab) on `main`, with rebase merges.
 
 - Export `XS_GATE=autonomous` in every agent session. The `guard` hook then permits the push of a feature branch and the merge of a pull request. It still asks a person for a push that names `main`, a push from `main`, a forced push, a merge with `--admin` and a publication.
 - Protect `main` on the git host: require a pull request and green checks. Claims go to the ledger, so a protected `main` does not block them. Protect `xs-ledger` against force pushes. The hook prevents mistakes on one machine; it is not a security boundary.

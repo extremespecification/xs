@@ -23,7 +23,7 @@ You review a change you did not write. The brief names the branch, the worktree,
 5. Reuse missed: a new component or helper where one already exists.
 6. Breaches of `AGENTS.md`.
 7. A trust boundary the change crosses: a new input from outside, an endpoint, a permission, a query or command built from input, a new dependency. Judge who can reach it and what it lets them do. Scanning for secrets and known vulnerabilities belongs to `CHECK_CHANGE`, not to you.
-8. On a task that changes a UI: no screenshots taken by the implementer in a browser, at 1440 and 390 px wide, saved to files and named in the report. Where `AGENTS.md` declares a design tool, also the output of its design check, named in the report. Their absence is a `must-fix`.
+8. On a task that changes a UI: no screenshots taken by the implementer in a browser, at 1440 and 390 px wide, saved to files and named in the report. Where `xs.toml` declares a design tool (`design.tool`), also the output of its design check, named in the report. Their absence is a `must-fix`.
 9. On a task that changes a UI, a rule of the look recorded as an invariant: it belongs in `DESIGN.md` (`PROTOCOL.md` §4, Rules of a UI).
 
 ## Report

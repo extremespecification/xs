@@ -347,7 +347,7 @@ grep -q 'ADR-0001 already owns the area "sync"' <<<"$out" || fail "xs adr propos
 sed 's/^Area: sync$/Area: reports/' project/adr/0002-we-do-y.md > x && mv x project/adr/0002-we-do-y.md && cp AGENTS.md "$t/agents.bak"
 live=$(ls project/adr/*.md | grep -v 0002 | wc -l | tr -d ' ') && printf -- "- ADRs: at most $live\n" >> AGENTS.md
 out=$("$xs" adr 0002 proposed 2>&1) && fail "xs adr proposed went past the ADRs limit of AGENTS.md"
-grep -q "at most $live (AGENTS.md)" <<<"$out" || fail "xs adr proposed refused at the limit for another reason: $out"
+grep -q "at most $live (adrs.max, AGENTS.md)" <<<"$out" || fail "xs adr proposed refused at the limit for another reason: $out"
 cp "$t/agents.bak" AGENTS.md && "$xs" adr 0002 proposed >/dev/null || fail "xs adr proposed refused an ADR with an area of its own: $("$xs" adr 0002 proposed 2>&1)"
 rm project/adr/0002-we-do-y.md
 grep -q ' ADR-0001 adr.accepted status=accepted note=answering_T05 by=test$' $L || fail "xs adr accepted wrote no event"
@@ -972,6 +972,95 @@ git add -A && git commit -q -m specs && "$xs" migrate >/dev/null && ! grep -q '^
 repo oldclosed && "$xs" file "Waits" >/dev/null && "$xs" start T01 --branch oc1 >/dev/null || fail "oldclosed: setup failed"
 echo "2026-11-21T00:00:00Z project/oldclosed T01 task.closed status=closed by=forger" >> .xs/ledger/EVENTS.log
 "$xs" status T01 | grep -q '^T01: landing' || fail "a ledger with status=closed does not read as landing"
+# settings: xs.toml, or the lines of an older AGENTS.md; migrate moves them; a typo never passes as a default
+repo cfg && printf -- '# Rules\n\n## Limits\n\n- WIP limit: 1\n- Spec approval: none\n- Decisions: forum (first the forum)\n- Merge train: local\n\n## Agents\n\n- Agent impl: `cat > brief.txt` (a task); `false` otherwise\n\n## Design tool\n\n- Design tool: impeccable (site only)\n- Design check: none yet\n' > AGENTS.md
+git add AGENTS.md && git commit -q -m rules
+"$xs" config get work.wip_limit 2>&1 >/dev/null | grep -q 'xs config migrate' || fail "xs did not say once that the settings can move to xs.toml"
+[ "$("$xs" config get work.wip_limit)" = 1 ] || fail "xs config did not read the WIP limit of an older AGENTS.md"
+"$xs" config get work.wip_limit 2>&1 >/dev/null | grep -q . && fail "the migration note showed twice"
+[ "$("$xs" config get agents.impl)" = 'cat > brief.txt' ] && [ "$("$xs" config get design.tool)" = impeccable ] || fail "xs config misread an agent or the design tool"
+[ -z "$("$xs" config get design.check)" ] || fail "xs config read a placeholder as a value"
+"$xs" config check | grep -q 'no xs.toml' || fail "xs config check did not say the settings come from AGENTS.md"
+"$xs" config migrate --dry-run | grep -q '^wip_limit = 1$' && [ ! -e xs.toml ] || fail "xs config migrate --dry-run wrote, or did not show, the file"
+"$xs" config migrate >/dev/null || fail "xs config migrate failed"
+grep -q '^wip_limit = 1$' xs.toml && grep -q '^approval = "none"$' xs.toml && grep -q '^by = "forum"$' xs.toml && grep -q '^impl = "cat > brief.txt"$' xs.toml || fail "xs config migrate lost a setting: $(cat xs.toml)"
+grep -qE '^- (WIP limit|Agent impl|Design tool):' AGENTS.md && fail "xs config migrate left the settings lines in AGENTS.md"
+grep -q 'The values are in `xs.toml`' AGENTS.md && grep -q '^# Rules' AGENTS.md || fail "xs config migrate did not point AGENTS.md to xs.toml, or lost its prose"
+"$xs" config migrate >/dev/null 2>&1 && fail "xs config migrate wrote over an existing xs.toml"
+"$xs" config check | grep -q 'valid' || fail "xs config check refused the file migrate wrote"
+python3 - "$here/scripts" xs.toml "$here/template/xs.toml" <<'PY' || fail "xs.toml does not read the same in tomllib"
+import sys; sys.path.insert(0, sys.argv[1])
+try:
+    import tomllib
+except ImportError:
+    sys.exit(0)  # python before 3.11: nothing to compare with
+import xsconfig
+for f in sys.argv[2:]:
+    t = open(f).read()
+    assert xsconfig.parse_toml(t) == tomllib.loads(t), f
+PY
+git add xs.toml && git commit -q -m settings -- xs.toml AGENTS.md
+echo '- WIP limit: 7' >> AGENTS.md
+[ "$("$xs" config get work.wip_limit)" = 1 ] || fail "a line of AGENTS.md overrode xs.toml"
+out=$("$xs" config check) && fail "xs config check did not fail on a settings line xs.toml makes ignored"
+grep -q 'AGENTS.md: - WIP limit: 7  <- ignored' <<<"$out" || fail "xs config check did not name the ignored line: $out"
+git checkout -q AGENTS.md
+"$xs" file "One" >/dev/null && "$xs" file "Two" >/dev/null && "$xs" start T01 --branch c1 >/dev/null || fail "cfg: setup failed"
+out=$("$xs" start T02 --branch c2 2>&1) && fail "xs start went past the WIP limit of xs.toml"
+grep -q 'work.wip_limit, xs.toml' <<<"$out" || fail "the WIP refusal does not name its setting: $out"
+[ "$(CHECK_GATE='make gate' "$xs" config get checks.gate)" = 'make gate' ] || fail "CHECK_GATE did not override checks.gate"
+CHECK_GATE='make gate' "$xs" config | grep -q 'checks.gate .*make gate  (env CHECK_GATE)' || fail "xs config did not name the environment as the source"
+"$xs" config --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["settings"]["work.wip_limit"]=={"value":1,"source":"xs.toml"}' || fail "xs config --json is wrong"
+cp xs.toml "$t/cfg.bak"
+sed 's/^wip_limit = 1$/wip_limt = 1/' "$t/cfg.bak" > xs.toml
+out=$("$xs" next 2>&1) && fail "xs ran with an unknown key in xs.toml"
+grep -q 'unknown key work.wip_limt; \[work\] has wip_limit' <<<"$out" || fail "the unknown key is not named: $out"
+sed 's/^wip_limit = 1$/wip_limit = "1"/' "$t/cfg.bak" > xs.toml
+out=$("$xs" config check 2>&1) && fail "an invalid xs.toml passed: took a string for an int"; grep -q 'work.wip_limit is an int' <<<"$out" || fail "xs config check took a string for an int: $out"
+sed 's/^merge_train = "local"$/merge_train = "bitbucket"/' "$t/cfg.bak" > xs.toml
+out=$("$xs" config check 2>&1) && fail "an invalid xs.toml passed: took a value outside its choices"; grep -q 'land.merge_train is one of local, github, gitlab' <<<"$out" || fail "xs config check took a value outside its choices: $out"
+sed 's/^schema = 1$/schema = 2/' "$t/cfg.bak" > xs.toml
+out=$("$xs" config check 2>&1) && fail "an invalid xs.toml passed: read a newer schema"; grep -q 'update xs' <<<"$out" || fail "xs config check read a newer schema: $out"
+printf 'schema = 1\n[work]\nwip_limit = { a = 1 }\n' > xs.toml
+out=$("$xs" config check 2>&1) && fail "an invalid xs.toml passed: the parser did not refuse what it does not read, with its line"; grep -q 'xs.toml:3: inline tables are not read' <<<"$out" || fail "the parser did not refuse what it does not read, with its line: $out"
+cp "$t/cfg.bak" xs.toml
+sed 's/^change = ""$/change = "false"/' "$t/cfg.bak" > xs.toml && git commit -q -m red -- xs.toml
+printf '\n## Done\n\n- Proof: `true`.\n' >> "$t/cfg/.xs/ledger/tasks/T01-one.md"
+cd .xs/worktrees/c1 && git merge -q --ff-only main && echo x > c.txt && git add c.txt && git commit -q -m c
+out=$("$here/scripts/land" --dry-run 2>&1) && fail "land ignored checks.change of xs.toml"
+grep -q 'CHECK_CHANGE is red' <<<"$out" || fail "land refused for another reason than checks.change: $out"
+CHECK_CHANGE=true "$here/scripts/land" --dry-run >/dev/null 2>&1 || fail "CHECK_CHANGE did not override checks.change for land"
+cd "$t/cfg"
+# xs init in an older project: its settings go to xs.toml, never the template's defaults over them
+repo cfginit && printf -- '- WIP limit: 4\n- Merge train: local\n' > AGENTS.md && git add AGENTS.md && git commit -q -m rules
+"$xs" init >/dev/null && grep -q '^wip_limit = 4$' xs.toml || fail "xs init wrote the template's xs.toml over the settings of AGENTS.md"
+repo cfgnew && "$xs" init >/dev/null && cmp -s xs.toml "$here/template/xs.toml" || fail "xs init in a new repo did not copy the template's xs.toml"
+[ -z "$("$xs" config get work.wip_limit)" ] && "$xs" config check | grep -q valid || fail "the template's xs.toml does not read"
+
+# xs plan: the size of the work is weighed before any code; a large step warns and never refuses
+repo plan && "$xs" init >/dev/null 2>&1 && sed -e 's/^required = false$/required = true/' -e 's/^exclude = \[\]$/exclude = ["*.json"]/' xs.toml > x && mv x xs.toml
+git add -A && git commit -q -m adopt && "$xs" file "Planned" >/dev/null && "$xs" start T01 --branch p1 >/dev/null || fail "plan: setup failed"
+task=$(ls .xs/ledger/tasks/T01-*.md)
+gw() { python3 "$here/adapters/claude-code/guard" <<<"{\"tool_name\": \"Write\", \"tool_input\": {\"file_path\": \"$1\"}}"; }
+gw "$t/plan/.xs/worktrees/p1/src/new/a.rs" | grep -q 'T01 has no plan' || fail "the guard let a write before the plan, with plan.required"
+[ -z "$(gw "$task")" ] || fail "the guard denied writing the plan itself"
+[ -z "$(gw "$t/plan/README.md")" ] || fail "the guard denied a write outside the task worktrees"
+"$xs" plan T01 >/dev/null 2>&1 && fail "xs plan recorded a task with no Plan section"
+printf '\n## Plan\n\n1. ~120 lines: the parser (src/p.rs)\n2. a step with no size\n' >> "$task"
+out=$("$xs" plan t01 2>&1) && fail "xs plan took a step with no size"
+grep -q 'a step of the plan reads' <<<"$out" || fail "xs plan did not say the form of a step: $out"
+sed 's/^2\. a step with no size$/2. ~900 lines: the rest (src\/q.rs)/' "$task" > x && mv x "$task"
+out=$("$xs" plan T01 2>&1) || fail "xs plan refused a large step: a warning, never a refusal: $out"
+grep -q 'step 2 of T01 plans ~900 lines, over plan.step_lines 400' <<<"$out" || fail "xs plan did not warn of the large step: $out"
+grep -q ' T01 task.planned steps=2 lines=1020 over=1 by=test$' $L || fail "xs plan wrote no task.planned event: $(grep T01 $L)"
+[ -z "$(gw "$t/plan/.xs/worktrees/p1/src/new/a.rs")" ] || fail "the guard denied a write once the task had a plan"
+(cd .xs/worktrees/p1 && printf 'a\nb\n' > p.rs && printf '{"big":1}\n' > d.json && git add p.rs d.json && git commit -q -m p) || fail "plan: commit failed"
+"$xs" plan T01 --status | grep -q 'planned ~1020 lines in 2 step(s); p1 changes 2 lines without \*.json' || fail "xs plan --status miscounted: $("$xs" plan T01 --status)"
+"$xs" file "Second" >/dev/null && "$xs" start T02 --branch p1 >/dev/null || fail "plan: second task failed"
+gw "$t/plan/.xs/worktrees/p1/b.rs" | grep -q 'T02 has no plan' || fail "the guard let a write for a second task of the branch with no plan"
+sed 's/^required = true$/required = false/' xs.toml > x && mv x xs.toml && git commit -q -m off -- xs.toml
+[ -z "$(gw "$t/plan/.xs/worktrees/p1/b.rs")" ] || fail "the guard required a plan with plan.required false"
+
 # xs detach: a task off its branch, back to todo, so land of the branch closes the other tasks on it
 repo det && "$xs" file "Stays" >/dev/null && "$xs" file "Leaves" >/dev/null || fail "detach: setup failed"
 "$xs" start T01 --branch dt1 >/dev/null && "$xs" start T02 --branch dt1 >/dev/null || fail "detach: xs start failed"

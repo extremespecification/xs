@@ -4,7 +4,7 @@
 #   land --queue   return at once: the worker goes on writing code while the integrator lands the branch
 #   land --keep    deliver a step: close no task, keep the worktree and the branch, moved to what landed (a chain)
 #   land --no-task deliver work of no task (the ledger records it under -); otherwise a branch no task names refuses
-#   with "- Merge train: github|gitlab" in AGENTS.md (or LAND_FORGE), push and queue in the forge's merge queue or train
+#   with merge_train = "github"|"gitlab" in xs.toml's [land] (or LAND_FORGE), push and queue in the forge's merge queue or train
 #   land --dry-run run the refusals and CHECK_CHANGE, print what would be queued; queue nothing, move nothing
 # Here, on the branch as it is, with no rebase: the refusals below, then CHECK_CHANGE (default: make check-change if the Makefile has it), what
 # proves the change on its own. The integrator rebases the queued branches together and runs CHECK_GATE
@@ -20,9 +20,11 @@
 # ejected as moved, never landed with commits no check or review saw.
 set -euo pipefail
 main=${MAIN:-main}
-change=${CHECK_CHANGE:-}
-[ -n "$change" ] || ! make -n check-change >/dev/null 2>&1 || change='make check-change'   # the template's target
 die() { echo "land: $*" >&2; exit 1; }
+xs="$(dirname "$0")/xs"
+# the settings (xs.toml, or an older AGENTS.md's lines); CHECK_CHANGE and LAND_FORGE override them for one run
+change=$("$xs" config get checks.change) || die "the settings do not read: xs config check"
+[ -n "$change" ] || ! make -n check-change >/dev/null 2>&1 || change='make check-change'   # the template's target
 keep=nokeep; queue=''; dry=''; notask=''
 for a in "$@"; do case "$a" in --keep) keep=keep ;; --queue) queue=--queue ;; --dry-run) dry=1 ;; --no-task) notask=--no-task ;; *) die "unknown option $a" ;; esac; done
 
@@ -35,7 +37,6 @@ tip=$(git rev-parse HEAD)   # what the checks and the review saw: the integrator
 n=$(git rev-list --count "$main..HEAD")
 [ "$n" != 0 ] || die "nothing to land: $branch has no commits that $main lacks"
 
-xs="$(dirname "$0")/xs"
 cd "$(git rev-parse --show-toplevel)"
 kflag=''; [ "$keep" = keep ] && kflag=--keep
 tasks=$("$xs" close --branch "$branch" --check $kflag $notask) || die "nothing queued"
@@ -43,11 +44,12 @@ if [ -n "$change" ]; then
   echo "land: $change"
   bash -c "$change" || die "CHECK_CHANGE is red on $branch: nothing queued"
 fi
+for t in $tasks; do "$xs" plan "$t" --status 2>/dev/null | grep -v 'no plan recorded' || true; done   # the plan beside what was built, never a refusal
 [ -z "$dry" ] || { echo "land: dry run, would ${tasks:+close $tasks and }queue $branch for $main ($n commit(s)):"; git log --oneline "$main..HEAD"; exit 0; }
 [ "$keep" = keep ] || "$xs" close --branch "$branch" $notask || die "closing the tasks of $branch failed: nothing queued"
-# With a forge, its merge train lands the branch: "Merge train: github|gitlab" in AGENTS.md, or LAND_FORGE.
+# With a forge, its merge train lands the branch: land.merge_train in xs.toml, or LAND_FORGE.
 # ponytail: the forge records the merge; the ledger's landed event waits for a sync from the forge (not written here)
-forge=${LAND_FORGE:-$( [ -f AGENTS.md ] && grep -oE '^- Merge train:[[:space:]]*(github|gitlab)' AGENTS.md | grep -oE '(github|gitlab)$' || true)}
+forge=$("$xs" config get land.merge_train)
 case "$forge" in
   github)
     git push -q -u origin "$branch"

@@ -8,6 +8,8 @@ saw, and a written entry would land a commit no check saw. Only `land` and `xs i
 Write are checked by path; a Bash command with a path to them may only read them, with no redirection. A regex
 over a command line stops a mistake, not an agent set on it: an OS sandbox that denies the paths is the boundary.
 Asks the person before anything leaves the machine or throws uncommitted work away.
+Where xs.toml says plan.required = true, denies a write in a task's worktree until the task has a plan (xs plan): the
+size of the work is weighed before any code is written. A write through a shell command is not seen.
 Text is not a command: the body of a heredoc fed to cat or tee, and a quoted message of four words or more (a commit
 message, an agent's prompt), are not read as commands or paths; a heredoc fed to an interpreter is code, and is.
 Refuses a spawn of a general-purpose agent without a model, and gives a spawn without an effort `medium`.
@@ -235,6 +237,74 @@ def writes_queue_file(tool_input):
     t = tool_input or {}
     path = t.get('file_path') or t.get('notebook_path') or ''
     return bool(path) and any(QUEUE_FILE.search(p.lower()) for p in (os.path.normpath(path), os.path.realpath(path)))
+
+
+def _xsconfig():
+    """scripts/xsconfig.py of this XS checkout, or None where the guard runs alone."""
+    here = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'scripts')
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import xsconfig
+        return xsconfig
+    except ImportError:
+        return None
+
+
+def unplanned(tool_input):
+    """Where xs.toml says plan.required = true: a write in a task's worktree (.xs/worktrees/<branch>) while a task in
+    progress on that branch has no task.planned event since it started. Returns why, or None. No code before the plan."""
+    t = tool_input or {}
+    path = t.get('file_path') or t.get('notebook_path') or ''
+    real = os.path.realpath(path) if path else ''
+    if '/.xs/worktrees/' not in real:
+        return None
+    main = real.split('/.xs/worktrees/', 1)[0]
+    d = os.path.dirname(real)
+    while d and not os.path.isdir(d):
+        d = os.path.dirname(d)  # a new file in a new folder: ask git from the nearest that exists
+    try:
+        root = subprocess.run(['git', '-C', d, 'rev-parse', '--show-toplevel'], capture_output=True, text=True,
+                              timeout=5).stdout.strip()
+        branch = subprocess.run(['git', '-C', d, 'branch', '--show-current'], capture_output=True, text=True,
+                                timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    xc = _xsconfig()
+    if not root or not branch or not xc:
+        return None
+    try:
+        if not xc.Config(main).get('plan.required'):  # main's settings: a branch never waives its own plan
+            return None
+    except xc.ConfigError:
+        return None  # a broken xs.toml is xs's to report, on its next command
+    try:
+        lines = open(os.path.join(main, '.xs', 'ledger', 'EVENTS.log')).read().splitlines()
+    except OSError:
+        return None
+    on, planned = {}, set()  # the tasks whose last start is on this branch, and those planned since
+    for line in lines:
+        p = line.split()
+        if len(p) < 4:
+            continue
+        subj, kind, rest = p[2], p[3], p[4:]
+        if kind == 'task.started':
+            planned.discard(subj)
+            if f'branch={branch}' in rest:
+                on[subj] = True
+            else:
+                on.pop(subj, None)
+        elif kind == 'task.planned':
+            planned.add(subj)
+        elif kind in ('task.closed', 'task.dropped', 'task.detached', 'landed'):
+            on.pop(subj, None)
+    missing = sorted(s for s in on if s not in planned)
+    if not missing:
+        return None
+    tid = missing[0]
+    return (f'{tid} has no plan, and xs.toml says plan.required: no code before it. Write in its task file '
+            f'({main}/.xs/ledger/tasks/{tid}-*.md) a section "## Plan", one line per step that lands on its own, '
+            f'"1. ~120 lines: <what> (<files>)", then run xs plan {tid}.')
 
 
 def on_main(cwd):
@@ -549,9 +619,10 @@ def main():
             print(json.dumps({'hookSpecificOutput': out}))
         return
     if event.get('tool_name') in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'):
-        if writes_queue_file(event.get('tool_input')):
+        why = QUEUE_WHY if writes_queue_file(event.get('tool_input')) else unplanned(event.get('tool_input'))
+        if why:
             print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
-                                                     'permissionDecisionReason': f'guard: {QUEUE_WHY}'}}))
+                                                     'permissionDecisionReason': f'guard: {why}'}}))
         return
     if event.get('tool_name') != 'Bash':
         return

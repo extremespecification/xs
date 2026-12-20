@@ -25,14 +25,13 @@ A command of the tool that stops for an answer (impeccable's `init` and `critiqu
 
 ## Declare the tool
 
-In `AGENTS.md`:
+In `xs.toml`:
 
-```markdown
-## Design tool
-
-- Design tool: impeccable
-- Design check: make check-design
-- Asks a person: init, critique, live
+```toml
+[design]
+tool = "impeccable"
+check = "make check-design"
+asks_person = ["init", "critique", "live"]
 ```
 
 `make check-change` runs `check-design`. Where a tool is declared, it writes `DESIGN.md` on the task branch; design rules no longer go through `xs propose`. Anchor no entry of memory to `DESIGN.md`: every landing of UI would mark it stale.

@@ -45,7 +45,7 @@ Claude Code deletes transcripts after 30 days unless `cleanupPeriodDays` in `~/.
 
 8. **Sort the ideas.** List each line of `IDEAS.md` in the ledger (`.xs/ledger/IDEAS.md`) with a recommendation: make it a request, keep it, or drop it.
 
-9. **Propose; do not write.** Check the list against this skill first: each item in the form of step 4, no item that adds a rule to `AGENTS.md` (a threshold is the owner's to set there, not a rule), no check the gate already runs, no number that `flow` did not print. Present the additions and the removals as one numbered list, each with a recommendation. Write only what the owner accepts, with the row of step 5, on a branch delivered with `land`: `main` moves only through `land`.
+9. **Propose; do not write.** Check the list against this skill first: each item in the form of step 4, no item that adds a rule to `AGENTS.md` (a threshold is the owner's to set in `metrics.thresholds` of `xs.toml`, not a rule), no check the gate already runs, no number that `flow` did not print. Present the additions and the removals as one numbered list, each with a recommendation. Write only what the owner accepts, with the row of step 5, on a branch delivered with `land`: `main` moves only through `land`.
 
 ## Output
 

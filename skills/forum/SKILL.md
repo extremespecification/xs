@@ -1,6 +1,6 @@
 ---
 name: forum
-description: The forum of Extreme Specification (XS). Decide in the owner's place the questions that the spec, the ADRs and the code do not settle, at a level fit to the cost of a wrong answer: the lead alone, one seat beside the lead, or three seats that each think in their own way, on models of different families, blind and in parallel; review a spec with the three before the owner approves it. Only what the forum cannot settle reaches the owner. Use where `AGENTS.md` says `Decisions: forum`, before a question waits for the owner, and before asking the owner to approve a spec.
+description: The forum of Extreme Specification (XS). Decide in the owner's place the questions that the spec, the ADRs and the code do not settle, at a level fit to the cost of a wrong answer: the lead alone, one seat beside the lead, or three seats that each think in their own way, on models of different families, blind and in parallel; review a spec with the three before the owner approves it. Only what the forum cannot settle reaches the owner. Use where `xs.toml` says `decisions.by = "forum"`, before a question waits for the owner, and before asking the owner to approve a spec.
 ---
 
 # Forum

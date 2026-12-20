@@ -46,9 +46,9 @@ Where a tool cannot ask, the guard denies and gives the reason: the agent shows 
 
 ## Headless commands for `xs start --run`
 
-`xs start <id> --run <name>` runs the `Agent <name>:` line of `AGENTS.md` in the task's worktree, through the shell, with the brief on its input. A tool that takes the prompt only as an argument reads it with `"$(cat)"`.
+`xs start <id> --run <name>` runs the command of `<name>` under `[agents]` in `xs.toml` in the task's worktree, through the shell, with the brief on its input. A tool that takes the prompt only as an argument reads it with `"$(cat)"`.
 
-| Tool | `Agent implementer:` line |
+| Tool | `implementer = "..."` under `[agents]` |
 |---|---|
 | Claude Code | `claude -p --model sonnet` |
 | Codex | `codex exec -m <model> -s workspace-write -` |

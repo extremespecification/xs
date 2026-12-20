@@ -126,6 +126,9 @@ def judge(n):
         for p in n["paths"]:
             if p and GUARD.writes_queue_file({"file_path": os.path.join(n["cwd"], p)}):
                 return "deny", GUARD.QUEUE_WHY
+            why = p and GUARD.unplanned({"file_path": os.path.join(n["cwd"], p)})
+            if why:
+                return "deny", why
     return None, None
 
 

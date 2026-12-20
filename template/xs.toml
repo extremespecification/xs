@@ -1,0 +1,61 @@
+# xs.toml: the settings XS reads and enforces. The rules in prose stay in AGENTS.md.
+# `xs config` shows each value and where it comes from; `xs config check` validates this file.
+# An environment variable named beside a setting overrides it for one run.
+
+schema = 1
+
+[work]
+# tasks doing at once; xs start refuses one more (none: no limit)
+# wip_limit = <none>
+
+[specs]
+# xs spec ready asks for the owner's approval unless none (owner | none)
+approval = "owner"
+
+[adrs]
+# live ADRs at most; xs adr proposed refuses one past it (none: no cap)
+# max = <none>
+
+[decisions]
+# who decides what the spec does not settle: the owner, or first the forum (skills/forum) (owner | forum)
+by = "owner"
+
+[land]
+# land queues in the local integrator, or in the forge's merge queue or train (local | github | gitlab) [env LAND_FORGE]
+merge_train = "local"
+
+[checks]
+# what a branch passes at land (empty: make check-change, if the Makefile has it) [env CHECK_CHANGE]
+change = ""
+# what each round of the integrator passes before main moves [env CHECK_GATE, CHECK]
+gate = "make check"
+# what a round passes in place of the gate when main gained only specs and ADRs (empty: make check-docs, if any) [env CHECK_DOCS]
+docs = ""
+# what main passes before a release [env CHECK_RELEASE]
+release = ""
+# run in a landed worktree before it is removed (empty: make forget-build, if any) [env FORGET_BUILD]
+forget_build = ""
+
+[agents]
+# the headless command of each agent xs start --run launches, reading the brief on its input
+# implementer = "claude -p --model sonnet"
+
+[plan]
+# the guard denies an implementer's first write until its task has a plan (xs plan)
+required = false
+# the lines a step of a plan should stay under; a warning, never a refusal
+step_lines = 400
+# globs the line count leaves out: fixtures, test data, generated files
+exclude = []
+
+[design]
+# the skill or agent that owns the look (empty: none)
+tool = ""
+# checks the rendered pages; non-zero only on a mechanical finding
+check = ""
+# the design tool's commands that stop for an answer
+asks_person = []
+
+[metrics]
+# the thresholds the retrospective reads, e.g. "lead time p90 under 24 h"
+thresholds = []

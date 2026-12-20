@@ -32,30 +32,9 @@ A change lands when `make check` is green on the integrator's round, rebased on 
 
 This repo reads, before its own rules, the rules of: <none | the organization's and the team's shared repos, by path or URL>. A narrower scope overrides a wider one only where the wider rule says so.
 
-## Limits
+## Settings
 
-Set by the owner from the project's earlier cycles; empty means none. `xs start` reads the WIP limit; the retrospective reads the thresholds.
-
-- WIP limit: <none | the number of tasks doing at once>
-- Spec approval: <owner | none> (`xs spec ready` asks for the owner's approval unless none)
-- ADRs: <none | at most N> (`xs adr proposed` refuses a new ADR past it: a decision goes into the ADR that owns its area)
-- Decisions: <owner | forum> (a question the spec does not settle goes to the owner, or first to the forum, on the models in each person's preferences: `skills/forum`)
-- Merge train: <local | github | gitlab> (`land` queues in the local integrator, or in the forge's merge queue or train)
-- Thresholds: <none | e.g. "lead time p90 under 24 h", "filed per closed under 1.2">
-
-## Agents
-
-The headless command of each agent the coordinator launches with `xs start <id> --branch <b> --run <name>`, in the task's worktree, the brief on its input. Model and tool are chosen here.
-
-- Agent implementer: <the headless command of your agent tool, reading the brief on its input, with its model: `claude -p --model sonnet`, `codex exec -m <model> -s workspace-write -`, or another from the table in XS's adapters/README.md>
-
-## Design tool
-
-The skill or agent that owns the look of the product; empty means none. It writes `DESIGN.md` on the task branch, and its check runs in `make check-change`.
-
-- Design tool: <none | its name, e.g. impeccable>
-- Design check: <the command that checks the rendered pages at each target width and exits non-zero on a mechanical finding only: overflow, clipping, contrast>
-- Asks a person: <its commands that stop for an answer, run only in prototype and live-iteration tasks, e.g. init, critique>
+The values XS enforces live in `xs.toml`, beside this file: the WIP limit, the spec approval, the ADR cap, who decides (owner or forum), the merge train, the checks, the agents `xs start --run` launches, the plan, the design tool and the thresholds the retrospective reads. Set by the owner from the project's earlier cycles. `xs config` shows each value and where it comes from; `xs config check` validates the file. This file holds the rules in prose; a setting written here is not read.
 
 ## Maintaining this file
 

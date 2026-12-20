@@ -20,9 +20,9 @@ xs start T41 --branch export-core
 xs start T44 --branch export-ui
 ```
 
-`xs start` records the claim in the ledger and creates the chain's worktree from `main`; nothing is committed on `main`. The chain's next task starts on the same branch, in the same worktree. Running it again changes nothing. It refuses a task held on another branch, a task whose spec is not `ready`, a task whose `after:` tasks are still open, and a start past the WIP limit of `AGENTS.md`. If the repo has a remote, `xs start` pushes the claim with the ledger; when another clone claimed the task first, it refuses with "claimed elsewhere".
+`xs start` records the claim in the ledger and creates the chain's worktree from `main`; nothing is committed on `main`. The chain's next task starts on the same branch, in the same worktree. Running it again changes nothing. It refuses a task held on another branch, a task whose spec is not `ready`, a task whose `after:` tasks are still open, and a start past `work.wip_limit` of `xs.toml`. If the repo has a remote, `xs start` pushes the claim with the ledger; when another clone claimed the task first, it refuses with "claimed elsewhere".
 
-`--run <agent>` also launches, in the worktree, the headless command that `AGENTS.md` declares for that agent, with the brief on its input. The launch follows the claim, so repeating `xs start --run` launches the agent again.
+`--run <agent>` also launches, in the worktree, the headless command that `xs.toml` declares for that agent under `[agents]`, with the brief on its input. The launch follows the claim, so repeating `xs start --run` launches the agent again.
 
 T43, next in `export-core`, adds the first background job of the repo: a new pattern. The lead runs it attended and shows you the result before launching other jobs.
 
@@ -106,7 +106,7 @@ Before the integrator removes a landed worktree it runs `FORGET_BUILD` (default 
 
 ### With a forge
 
-When the team lands through GitHub or GitLab, write the line `- Merge train: github` (or `gitlab`) in `AGENTS.md`. `land` then runs its refusals and `CHECK_CHANGE` as before, pushes the branch, opens the pull or merge request and queues it in GitHub's merge queue or GitLab's merge train, which rebuilds each candidate on top of the ones ahead of it and merges it when the required checks pass: the integrator's work, done by the forge. Merge with rebase, not squash: `xs sync` recognizes the merged work by its patches.
+When the team lands through GitHub or GitLab, set `merge_train = "github"` (or `"gitlab"`) under `[land]` in `xs.toml`. `land` then runs its refusals and `CHECK_CHANGE` as before, pushes the branch, opens the pull or merge request and queues it in GitHub's merge queue or GitLab's merge train, which rebuilds each candidate on top of the ones ahead of it and merges it when the required checks pass: the integrator's work, done by the forge. Merge with rebase, not squash: `xs sync` recognizes the merged work by its patches.
 
 The forge, not `xs`, moves `main`. Run `xs sync` before each report: it fetches `main` and records a `landed` event for each closed task whose branch the forge merged. It also asks the forge, through `gh` or `glab`, about each request still open, and records `land.ejected` with the reason when the forge holds it back: `red`, `changes-requested`, `conflict` or `closed`. The lead treats it as an ejection by the integrator.
 

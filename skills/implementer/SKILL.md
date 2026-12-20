@@ -11,11 +11,12 @@ You build one task. The brief names the task, the worktree, the branch, the file
 
 - `AGENTS.md`, the task whole, the spec with its requirements and invariants, its Log (`xs status S<nn>`), the ADRs it cites. You never write an ADR: a decision you think one needs goes in point 5 of your report.
 - The Done sections of the preceding tasks of the chain.
-- On a UI task, where `AGENTS.md` declares a design tool: `DESIGN.md` and the tool's product file.
+- On a UI task, where `xs.toml` declares a design tool (`design.tool`): `DESIGN.md` and the tool's product file.
 
 ## Rules
 
-- Work only in the worktree named in the brief. Run every command there. Never modify, stage or commit anything outside it, except the Done section of your task's file in `.xs/ledger/tasks/`, which `land` commits when it closes the task.
+- Work only in the worktree named in the brief. Run every command there. Never modify, stage or commit anything outside it, except the Plan and Done sections of your task's file in `.xs/ledger/tasks/`, which `land` commits when it closes the task.
+- Before any code, plan: read the code the task touches, write in the task file a section `## Plan` of steps that each land on their own, one line each, `1. ~120 lines: <what> (<files>)`, the lines counted without test data and generated files, and run `xs plan T<nn>`. A step over `plan.step_lines` gets a warning: deliver it in steps with `land --keep`, or report in point 5 that the task should be split. Where `plan.required` is set, the guard refuses your writes until the plan is recorded.
 - Never weaken or delete an invariant test.
 - Reuse existing components and modules. A new one needs a reason in your report.
 - Ship with every fix a test that fails without it. Revert the fix once and confirm that the test fails.
@@ -30,8 +31,8 @@ You build one task. The brief names the task, the worktree, the branch, the file
 ## When the task changes a UI and a design tool is declared
 
 - Build and refine with the tool. Let it update `DESIGN.md` on your branch; name in point 5 each change to a prescriptive rule, a do or a don't, for the owner.
-- Run the design check of `AGENTS.md` on the rendered pages at each target width before the report, and name its output in point 3. A mechanical finding is yours to fix.
-- Run none of the tool's commands listed under `Asks a person`: nobody answers in a build task. Report the need in point 5.
+- Run the design check of `xs.toml` (`design.check`) on the rendered pages at each target width before the report, and name its output in point 3. A mechanical finding is yours to fix.
+- Run none of the tool's commands listed in `design.asks_person` of `xs.toml`: nobody answers in a build task. Report the need in point 5.
 - Never record a rule of the look as an invariant.
 
 ## When the task writes invariant tests

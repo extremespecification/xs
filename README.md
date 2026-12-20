@@ -83,7 +83,7 @@ cd your-repo
 xs init                                # adds AGENTS.md and project/, keeps every file you have, creates the ledger
 ```
 
-Fill each `<...>` of `AGENTS.md` (the stack, the commit rules), give `make` a `check` target (the command a change must pass), and commit. Then ask your agent for a small change:
+Fill each `<...>` of `AGENTS.md` (the stack, the commit rules), set the values of `xs.toml` (`xs config` shows them), give `make` a `check` target (the command a change must pass), and commit. Then ask your agent for a small change:
 
 > Fix the date column of the invoice table: it shows UTC instead of the user's time zone. Use the lead skill.
 

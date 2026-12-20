@@ -10,6 +10,11 @@ HELP = [
         ("xs init", "Add AGENTS.md and project/ to the repo, keep existing files, create the ledger."),
         ("xs migrate", "Move tasks and EVENTS.log from main to the ledger. Run once, in a repo that kept them on main."),
         ("xs import-git [--dry-run]", "Create the events that git history can date. Run once, in a repo with history."),
+        ("xs config [--json]", "Show every setting, its value and where it comes from: xs.toml, AGENTS.md, an environment variable or the default."),
+        ("xs config get work.wip_limit", "Print one setting's value, as a script reads it (empty: none)."),
+        ("xs config check", "Validate xs.toml: unknown keys, types, choices; name the settings lines of AGENTS.md it makes ignored."),
+        ("xs config migrate [--dry-run] [--force] [--keep-agents-md]",
+         "Write xs.toml from the settings lines of AGENTS.md and remove them there. Run once, in a repo from before xs.toml."),
     ]),
     ("Inspect", [
         ("xs status [T12|S03|ADR-0007|L02]", "Show the state of every entry, or of one."),
@@ -33,8 +38,11 @@ HELP = [
         ("xs ask [--priority p0|p1|p2|p3] [--spec S03] [--tag a,b] \"question\"", "Create a decision task for the owner."),
         ("xs start T12 --branch t12-slug", "Claim T12 and create its worktree from main."),
         ("xs start T12 --branch b --run implementer",
-         "Claim T12, then launch the \"Agent implementer:\" command of AGENTS.md in the worktree."),
+         "Claim T12, then launch the implementer command of [agents] in xs.toml in the worktree."),
         ("xs close T12 [--yes]", "Close T12, with nothing to land, once its Done section holds the proof; land closes the tasks of its branch. On a branch with work not on main it asks first."),
+        ("xs plan T12 [--status]",
+         "Record the plan of the task's ## Plan section before any code: steps \"1. ~120 lines: <what> (<files>)\". "
+         "A step over plan.step_lines of xs.toml is a warning, never a refusal. --status compares the plan with its branch."),
         ("xs answer T12 [\"answer\"]",
          "Close a decision task. With an answer, write it in the Done section first."),
         ("xs block T12 \"reason\"", "Mark T12 as blocked."),
@@ -99,9 +107,9 @@ HELP_NOTES = [
                        "A prototype or a decision starts while its spec is a draft, and holds the spec's gate until settled."),
     ("Chains", "A task with `after: T41` (comma-separated for several) is not ready until each one is done or dropped, "
                "or is doing or landing on the branch it starts on."),
-    ("start --run", "Launch the \"Agent <agent>: <command>\" line of AGENTS.md in the worktree, with the brief as input "
+    ("start --run", "Launch the command of [agents] <agent> in xs.toml in the worktree, with the brief as input "
                     "(--brief <file>, default the task file). The log is xs-runs/<branch>.log in the git dir. "
-                    "The \"WIP limit: <n>\" line of AGENTS.md sets the limit."),
+                    "work.wip_limit in xs.toml sets the limit."),
     ("Recalls", "Write to $XS_HOME/events.log (default ~/.xs), never to git: one line per read."),
     ("Event line", "<at> <scope> <subject> <kind> key=value ..."),
     ("Environment", "XS_NO_PUSH=1 keeps the ledger local. XS_LEDGER names the branch (default xs-ledger). "
@@ -119,10 +127,59 @@ ATTRS = "EVENTS.log merge=union\nIDEAS.md merge=union\nlogs/*.md merge=union\n"
 HERE = os.path.dirname(os.path.realpath(__file__))
 # the tool's bookkeeping, one commit per command: unsigned, or every command would wait for a signing prompt
 SIGN = [] if os.environ.get("XS_LEDGER_SIGN") else ["-c", "commit.gpgsign=false"]
+sys.path.insert(0, HERE)
+import xsconfig  # noqa: E402  the settings: xs.toml, or the lines of an older AGENTS.md
 
 
 def die(msg):
     sys.exit(f"xs: {msg}")
+
+
+_cfg = None
+
+
+def cfg():
+    """The repo's settings (scripts/xsconfig.py), read once per command from the checkout's root."""
+    global _cfg
+    if _cfg is None:
+        try:
+            _cfg = xsconfig.Config(".")
+        except xsconfig.ConfigError as e:
+            die(f"{e}\n  fix it, then xs config check")
+        if _cfg.origin == "AGENTS.md" and xsconfig.legacy_has_settings(_cfg):
+            hint_migrate()
+    return _cfg
+
+
+def setting(key):
+    try:
+        return cfg().get(key)
+    except xsconfig.ConfigError as e:
+        die(str(e))
+
+
+def main_setting(key):
+    """A setting as main has it, for the integrator: a branch in its queue never chooses the gate it passes."""
+    try:
+        return xsconfig.Config(main_wt()).get(key)
+    except xsconfig.ConfigError as e:
+        die(f"{e} (on main)")
+
+
+def hint_migrate():
+    """Once per repo, on stderr: the settings come from AGENTS.md, and xs config migrate moves them to xs.toml."""
+    try:
+        mark = os.path.join(common(), "xs-config-hint")
+    except SystemExit:
+        return
+    if os.path.exists(mark):
+        return
+    print("xs: the settings come from the lines of AGENTS.md; `xs config migrate` moves them to xs.toml (this note shows once)",
+          file=sys.stderr)
+    try:
+        open(mark, "w").close()
+    except OSError:
+        pass
 
 
 def git(*a, check=True, input=None):
@@ -555,8 +612,7 @@ def after_open(path, branch=None):
 
 
 def wip():
-    limit = re.search(r"WIP limit:\s*(\d+)", open("AGENTS.md").read(), re.I) if os.path.exists("AGENTS.md") else None
-    return sum(status_of(ident(p)) == "doing" for p in tasks()), int(limit.group(1)) if limit else None
+    return sum(status_of(ident(p)) == "doing" for p in tasks()), setting("work.wip_limit")
 
 
 def cmd_next(args):
@@ -599,7 +655,7 @@ def cmd_start(args):
             die(f"{tid} cannot start: {why}")
         doing, limit = wip()
         if limit is not None and doing >= limit:
-            die(f"WIP limit reached: {doing} of {limit} tasks doing (AGENTS.md)")
+            die(f"WIP limit reached: {doing} of {limit} tasks doing (work.wip_limit, {cfg().source('work.wip_limit')})")
         line = ev(tid, "task.started", status="doing", branch=branch, by=actor(), agent=run or None)
         return [line], [rel(path)], f"xs: start {tid} on {branch}", None
     txn(prepare)
@@ -624,15 +680,14 @@ def cmd_start(args):
 
 
 def agent_command(name):
-    """The headless command AGENTS.md declares for an agent: a line "Agent <name>: <command>", optionally a bullet, the command
-    in backticks with prose after it; with several backticked commands, the first."""
-    text = open("AGENTS.md").read() if os.path.exists("AGENTS.md") else ""
-    m = re.search(rf"^[-*\s]*Agent {re.escape(name)}:[ \t]*(.*?)[ \t]*$", text, re.M)
-    if not m:
-        die(f"no agent {name} in AGENTS.md: add a line \"Agent {name}: <headless command>\"")
-    rest = m.group(1)
-    tick = re.search(r"`([^`\n]+)`", rest)  # a bullet may add prose and other commands after the first backticked one: the first wins
-    return tick.group(1) if tick else rest
+    """The headless command the settings declare for an agent: [agents] <name> = "<command>" in xs.toml, or in an older
+    AGENTS.md a line "Agent <name>: <command>", the command in backticks with prose after it; with several, the first."""
+    command = cfg().agents.get(name)
+    if not command:
+        where = 'xs.toml: [agents] ' + name + ' = "<headless command>"' if cfg().origin == "xs.toml" \
+            else f'AGENTS.md: a line "Agent {name}: <headless command>", or xs.toml after xs config migrate'
+        die(f"no agent {name} in the settings: add it to {where}")
+    return command
 
 
 # --- agents (PROTOCOL §8): one agent's life as events, the same for every tool ------------------------------------
@@ -832,11 +887,8 @@ def cmd_takeover(args):
 
 
 def forge_of():
-    f = os.environ.get("LAND_FORGE")
-    if f is None and os.path.isfile("AGENTS.md"):
-        m = re.search(r"^- Merge train:\s*(github|gitlab)\b", open("AGENTS.md").read(), re.M)
-        f = m and m.group(1)
-    return f or None
+    f = setting("land.merge_train")  # LAND_FORGE overrides it
+    return f if f in ("github", "gitlab") else None
 
 
 def forge_rejects(forge, branch):
@@ -1136,6 +1188,80 @@ def cmd_reviewed(args):
               "and return to Definition", file=sys.stderr)
 
 
+STEP = re.compile(r"^\s*(\d+)\.\s+~?\s*(\d+)\s+lines?\s*:\s*(\S.*)$", re.I)
+
+
+def plan_steps(path):
+    """The steps of a task's ## Plan section: [(n, lines, what)]; dies naming a numbered line out of form."""
+    text = open(path).read()
+    m = re.search(r"^## Plan[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not m:
+        return None
+    steps = []
+    for line in m.group(1).splitlines():
+        if not re.match(r"^\s*\d+\.", line):
+            continue
+        st = STEP.match(line)
+        if not st:
+            die(f"{os.path.basename(path)}: a step of the plan reads \"<n>. ~<lines> lines: <what> (<files>)\", not: {line.strip()}")
+        steps.append((int(st.group(1)), int(st.group(2)), st.group(3).strip()))
+    return steps
+
+
+def branch_lines(branch, exclude):
+    """The lines a branch changes against main, added plus removed, without the files the plan's globs leave out."""
+    import fnmatch
+    main = os.environ.get("MAIN", "main")
+    out = git("diff", "--numstat", f"{main}...{branch}", check=False)
+    total = 0
+    for row in out.splitlines():
+        a, d, f = (row.split("\t") + ["", "", ""])[:3]
+        if a == "-" or any(fnmatch.fnmatch(f, g) or fnmatch.fnmatch(os.path.basename(f), g) for g in exclude):
+            continue  # a binary file, or one the plan leaves out: test data, fixtures, generated files
+        total += int(a) + int(d)
+    return total
+
+
+def cmd_plan(args):
+    """xs plan T12 [--status]: record the plan the task's ## Plan section states, before any code; warn of a large step."""
+    status = "--status" in args
+    args = [a for a in args if a != "--status"]
+    if len(args) != 1:
+        die('usage: xs plan T12 [--status], after writing in the task file a section "## Plan" of steps '
+            '"1. ~120 lines: <what> (<files>)"')
+    tid = args[0]
+    path = find(tid)
+    limit, exclude = setting("plan.step_lines"), setting("plan.exclude")
+    if status:
+        st = state().get(tid, {})
+        planned = [e for e in events() if e["subj"] == tid and e["kind"] == "task.planned"]
+        branch = st.get("branch")
+        if not planned:
+            print(f"{tid}: no plan recorded" + (" (plan.required: the guard denies its writes)" if setting("plan.required") else ""))
+            return
+        kv = planned[-1]["kv"]
+        actual = branch_lines(branch, exclude) if branch else 0
+        held = f"{branch} changes {actual} lines" + (f" without {', '.join(exclude)}" if exclude else "") if branch else "no branch yet"
+        print(f"{tid}: planned ~{kv.get('lines')} lines in {kv.get('steps')} step(s); {held}")
+        return
+    steps = plan_steps(path)
+    if not steps:
+        die(f"{tid}: write the plan first, in {path}: a section \"## Plan\", one line per step that lands on its own, "
+            "\"1. ~120 lines: <what> (<files>)\", the lines counted without test data and generated files")
+    over = [(n, l, w) for n, l, w in steps if limit and l > limit]
+    total = sum(l for _, l, _ in steps)
+
+    def prepare():
+        return [ev(tid, "task.planned", steps=len(steps), lines=total, over=len(over) or None, by=actor())], \
+            [rel(path)], f"xs: plan {tid}", None
+    txn(prepare)
+    print(f"{tid} planned: {len(steps)} step(s), ~{total} lines")
+    for n, l, w in over:
+        print(f"xs: warning: step {n} of {tid} plans ~{l} lines, over plan.step_lines {limit}: a review passes a small "
+              f"step at its first round more often; land it in steps with land --keep, or split the task ({w[:60]})",
+              file=sys.stderr)
+
+
 def cmd_spec(args):
     kinds = {"opened": "draft", "ready": "ready", "done": "done", "dropped": "dropped", "approved": "", "deviated": "", "noted": ""}
     lined = ("approved", "deviated", "noted")
@@ -1226,7 +1352,7 @@ def readiness(sid, path):
         elif status_of(f"ADR-{m.group(1)}") != "accepted":
             fails.append(f"ADR {m.group(1)} is not accepted: xs adr {m.group(1)} accepted, by the owner")
     owner = words(get_line(path, "owner"))
-    waived = os.path.exists("AGENTS.md") and re.search(r"^- Spec approval:\s*none\b", open("AGENTS.md").read(), re.M | re.I)
+    waived = setting("specs.approval") == "none"
     approvers = {e["kv"].get("by", "").lower() for e in events() if e["subj"] == sid and e["kind"] == "spec.approved"}
     if not owner:
         fails.append("the spec names no owner")
@@ -1332,9 +1458,9 @@ def adr_blocks(num, path):
         if adr_area(a["file"]) == area:
             return (f'{a["id"]} already owns the area "{area}": put the decision there and record '
                     f'xs adr {a["id"][4:]} amended "<section>: <what changed>"')
-    cap = re.search(r"^- ADRs:\s*at most\s*(\d+)", open("AGENTS.md").read(), re.M | re.I) if os.path.exists("AGENTS.md") else None
-    if cap and len(live) >= int(cap.group(1)):
-        return f"{len(live)} ADRs already, at most {cap.group(1)} (AGENTS.md): put the decision in the ADR that owns its area"
+    cap = setting("adrs.max")
+    if cap is not None and len(live) >= cap:
+        return f"{len(live)} ADRs already, at most {cap} (adrs.max, {cfg().source('adrs.max')}): put the decision in the ADR that owns its area"
     return ""
 
 
@@ -2930,7 +3056,7 @@ def cmd_integrate(args):
         from urllib.parse import quote
         return os.path.join(done, quote(branch, safe=""))
     main = os.environ.get("MAIN", "main")
-    gate = os.environ.get("CHECK_GATE") or os.environ.get("CHECK") or "make check"
+    gate = main_setting("checks.gate") or "make check"
     main_wt = re.match(r"worktree (.+)", git("worktree", "list", "--porcelain")).group(1)
     tw = os.path.join(main_wt, ".xs", "worktrees", "_integrate")
     if git("-C", main_wt, "branch", "--show-current") != main:
@@ -2988,7 +3114,7 @@ def cmd_integrate(args):
         if commits and run("cherry-pick", "--allow-empty", "--keep-redundant-commits", *commits).returncode:
             run("cherry-pick", "--abort")
             return None  # the round changes the same document: the rebuild ejects it as a conflict
-        cmd = os.environ.get("CHECK_DOCS", "")
+        cmd = main_setting("checks.docs")
         if not cmd and subprocess.run(["make", "-n", "check-docs"], cwd=tw, capture_output=True).returncode == 0:
             cmd = "make check-docs"
         if cmd and subprocess.run(["bash", "-c", cmd], cwd=tw, capture_output=True).returncode:
@@ -3000,7 +3126,7 @@ def cmd_integrate(args):
 
     def forget_build(wt):
         """Before a worktree goes, let the repo free what it keeps outside it: FORGET_BUILD (default: make forget-build, if the Makefile has it). Never stops the removal."""
-        cmd = os.environ.get("FORGET_BUILD", "")
+        cmd = main_setting("checks.forget_build")
         if not cmd and subprocess.run(["make", "-n", "forget-build"], cwd=wt, capture_output=True).returncode == 0:
             cmd = "make forget-build"
         if not cmd:
@@ -3439,6 +3565,68 @@ def cmd_install(args, here):
         print(f'add the scripts to PATH: export PATH="{here}:$PATH"')
 
 
+def cmd_config(args):
+    """xs config [show] [--json] | get KEY | check | migrate [--dry-run] [--force] [--keep-agents-md]"""
+    sub = args[0] if args and not args[0].startswith("-") else "show"
+    rest = args[1:] if args and not args[0].startswith("-") else args
+    if sub == "show":
+        c = cfg()
+        if "--json" in rest:
+            print(xsconfig.as_json(c))
+            return
+        print(f"settings from {c.origin or 'the defaults (no xs.toml, no AGENTS.md)'}")
+        width = max(len(k) for k, _, _ in c.rows())
+        for k, v, src in c.rows():
+            print(f"  {k.ljust(width)}  {xsconfig.show(v)}" + (f"  ({src})" if src != "default" else ""))
+        return
+    if sub == "get":
+        if len(rest) != 1:
+            die("usage: xs config get <table.key>")
+        v = setting(rest[0])
+        if v is None and not rest[0].startswith("agents."):
+            return  # none: an empty line, as a shell reads it
+        if v is None:
+            die(f"no agent {rest[0].split('.', 1)[1]} in the settings")
+        print("\n".join(v) if isinstance(v, list) else xsconfig.show(v) if isinstance(v, bool) else v)
+        return
+    if sub == "check":
+        try:
+            c = xsconfig.Config(".")
+        except xsconfig.ConfigError as e:
+            die(str(e))
+        if c.origin != "xs.toml":
+            print(f"no xs.toml: the settings come from {c.origin or 'the defaults'}; xs config migrate writes it")
+            return
+        left = c.leftover_lines()
+        for line in left:
+            print(f"AGENTS.md: {line.strip()}  <- ignored: xs.toml holds the settings, remove the line")
+        print(f"xs.toml: valid, schema {xsconfig.SCHEMA_VERSION}" + (f"; {len(left)} line(s) of AGENTS.md ignored" if left else ""))
+        if left:
+            sys.exit(1)
+        return
+    if sub == "migrate":
+        if os.path.exists(xsconfig.FILE) and "--force" not in rest:
+            die("xs.toml exists: xs config check validates it; --force writes it again from AGENTS.md")
+        text = open("AGENTS.md", encoding="utf-8").read() if os.path.exists("AGENTS.md") else ""
+        said = {}
+        values, agents = xsconfig.legacy(text, said)
+        out = xsconfig.render(values, agents, note=f"Written by xs config migrate on {now()[:10]} from the lines of AGENTS.md.", said=said)
+        xsconfig.from_file(xsconfig.parse_toml(out))  # what it writes, it reads back
+        if "--dry-run" in rest:
+            print(out, end="")
+            return
+        open(xsconfig.FILE, "w", encoding="utf-8").write(out)
+        print(f"wrote xs.toml: {len(values)} setting(s), {len(agents)} agent(s) from AGENTS.md")
+        if text and "--keep-agents-md" not in rest:
+            stripped = xsconfig.strip_agents_md(text)
+            if stripped != text:
+                open("AGENTS.md", "w", encoding="utf-8").write(stripped)
+                print("AGENTS.md: its settings lines removed, each section that held them points to xs.toml")
+        print('next: read both, then commit them: git commit -m "Settings in xs.toml" -- xs.toml AGENTS.md')
+        return
+    die(f"unknown xs config {sub}: show, get, check, migrate")
+
+
 def cmd_init(args, here):
     """Copy the template into the repo; a file already there is kept, and the two git files get only their missing lines."""
     xs, made, kept = os.path.dirname(here), [], []
@@ -3461,6 +3649,13 @@ def cmd_init(args, here):
             if os.path.exists(dst):
                 kept.append(dst)
                 continue
+            if dst == xsconfig.FILE and os.path.exists("AGENTS.md"):
+                said = {}
+                values, agents = xsconfig.legacy(open("AGENTS.md", encoding="utf-8").read(), said)
+                if values or agents:  # an older project: its settings move to xs.toml, AGENTS.md keeps them until migrate
+                    open(dst, "w", encoding="utf-8").write(xsconfig.render(values, agents, note="Written by xs init from the lines of AGENTS.md.", said=said))
+                    made.append(f"{dst} (from the settings lines of AGENTS.md: remove them there, or run xs config migrate --force)")
+                    continue
             os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
             shutil.copy(src, dst)
             made.append(dst)
@@ -3474,7 +3669,7 @@ def cmd_init(args, here):
     for f in kept:
         print(f"kept {f}: compare it with XS's in {os.path.join(xs, 'template')} or its adapter")
     first = ("merge XS's rules into your AGENTS.md (the template is beside xs)" if "AGENTS.md" in kept
-             else "fill each <...> of AGENTS.md: the stack, the commit rules")
+             else "fill each <...> of AGENTS.md: the stack, the commit rules; set the values of xs.toml (xs config shows them)")
     print(f"""
 next:
   1. {first}; and give make the targets
@@ -3722,7 +3917,7 @@ def print_help(only=None):
     rows(HELP_NOTES, max(len(n) for n, _ in HELP_NOTES), lambda n: f"{bold}{n}{end}")
 
 
-ID_FIRST = {"start", "agent", "close", "answer", "block", "unblock", "detach", "drop", "spec", "review", "reviewed", "void",
+ID_FIRST = {"plan", "start", "agent", "close", "answer", "block", "unblock", "detach", "drop", "spec", "review", "reviewed", "void",
             "handoff", "takeover", "promote", "checked", "retire", "repeated", "recommend"}
 
 
@@ -3785,6 +3980,8 @@ def main(argv):
      "release": cmd_release,
      "rollback": cmd_rollback,
      "incident": cmd_incident,
+     "config": cmd_config,
+     "plan": cmd_plan,
      }.get(cmd, lambda a: die(f"unknown command {cmd}: xs --help"))(args)
 
 

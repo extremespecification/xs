@@ -22,7 +22,8 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `xs next [--tag TAG]` | the tasks ready to start, p1 first, and the WIP in use. |
 | `xs status --tag TAG` | the open tasks that carry the tag. |
 | `xs status S03 --tasks` | the spec's state, then every task that cites it, closed and dropped ones too, with status, branch, priority and the requirement cited. |
-| `xs start T12 --branch b [--run AGENT [--brief FILE]]` | claims T12 and creates the worktree `.xs/worktrees/b` from `main`; `--run` launches the agent `AGENTS.md` declares there, the brief on its input. |
+| `xs plan T12 [--status]` | records the `## Plan` section of the task file, steps `1. ~120 lines: <what> (<files>)`, before any code; a step over `plan.step_lines` is a warning; `--status` compares the plan with the lines its branch changes, without `plan.exclude`. `land` prints it. |
+| `xs start T12 --branch b [--run AGENT [--brief FILE]]` | claims T12 and creates the worktree `.xs/worktrees/b` from `main`; `--run` launches the agent `xs.toml` declares under `[agents]` there, the brief on its input. |
 | `xs close T12 [--yes]` | closes T12 once its Done section holds the proof: `done` at once when it has nothing to land, and its clean worktree and branch go. On a branch with work not on main it asks first (refuses without a terminal, unless `--yes`): `land` closes the task and delivers in one step. |
 | `xs answer T12 ["answer"]` | the owner answers a decision task and closes it. |
 | `xs block T12 "reason"`, `xs unblock T12`, `xs drop T12 "why"` | set a task aside, bring it back, abandon it. |
@@ -45,7 +46,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `xs spec S12 ready\|done\|dropped` | a spec's status; `ready` runs the readiness gate, `done` closes only a `ready` spec and checks its invariant tests on `main`; a `done` or `dropped` spec never reopens. |
 | `xs spec S12 approved\|deviated\|noted "line"` | a dated line in the spec's Log, with its event. |
 | `xs adr list [proposed\|accepted\|…]` | the ADRs with status, date and title; the state from the ledger, else from the file's head in a repo that never migrated. |
-| `xs adr 0007 proposed\|accepted\|retired ["line"]`, `xs adr 0007 built "…"`, `xs adr 0007 amended "…"` | an ADR's status, as events; `proposed` refuses an ADR with no `Area:` of its own, no `## Alternatives`, or past `ADRs: at most N`; `amended` records a change edited into an accepted ADR; `built "yes (check: <name>)"` names the check that enforces it. |
+| `xs adr 0007 proposed\|accepted\|retired ["line"]`, `xs adr 0007 built "…"`, `xs adr 0007 amended "…"` | an ADR's status, as events; `proposed` refuses an ADR with no `Area:` of its own, no `## Alternatives`, or past `adrs.max` of `xs.toml`; `amended` records a change edited into an accepted ADR; `built "yes (check: <name>)"` names the check that enforces it. |
 | `xs adr audit [--days 14]` | lists the ADRs to bring to the owner: no area, an area shared, cited nowhere outside `project/adr`, accepted and not built after the days, built with no check. |
 | `xs release NAME [--commit SHA]`, `xs rollback NAME "reason"` | a release and its rollback. |
 | `xs incident open SLUG "line" [--sev 1\|2\|3\|4]`, `xs incident resolve SLUG` | an incident and its severity (default 2; the scale is in [PROTOCOL §7](../PROTOCOL.md#7-landing)), for the time to restore. |
@@ -81,31 +82,47 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `flow [--since D] [--until D] [--prompts N] [--explain]` | the seven core numbers, with their coverage. |
 | `next-id S\|ADR` | the next free spec or ADR number across every branch and remote. |
 
-## Settings in `AGENTS.md`
+## Settings in `xs.toml`
 
-| Line | Values | Read by |
+`xs.toml`, at the repo's root and committed on `main`, holds the values XS enforces; `AGENTS.md` holds the rules in prose. Each setting resolves in this order, the last that sets it winning: the default, then `xs.toml` (in a repo without it, the settings lines of an older `AGENTS.md`), then its environment variable. With `xs.toml` present, the lines of `AGENTS.md` are not read, and `xs config check` names them. An unknown table or key, a wrong type or a value outside its choices stops every command with the file and the line: a typo never passes as a default. The integrator reads `checks.gate`, `checks.docs` and `checks.forget_build` from `main`'s checkout, so a branch in its queue never chooses the gate it passes. The file is TOML, read by a strict subset parser (XS runs on python 3.9): tables, strings, integers, booleans, arrays.
+
+| Key | Values | Read by |
 |---|---|---|
-| `- WIP limit: N` | a number, or none | `xs start` |
-| `- Spec approval: owner\|none` | default `owner` | `xs spec ready` |
-| `- Merge train: local\|github\|gitlab` | default `local` | `land` |
-| `- Merge gate: human` | while the checks do not cover the invariants | the team ([Adopt in a team](adopt-in-a-team.md)) |
-| `- Thresholds: …` | e.g. `lead time p90 under 24 h` | the retrospective |
-| `- Agent NAME: COMMAND` | a headless command reading the brief on its input | `xs start --run NAME` |
-| `- Design tool: NAME` | the skill or agent that owns the look, or none | the lead, the implementer, the reviewer ([Design tools](design-tools.md)) |
-| `- Design check: COMMAND` | checks the rendered pages; non-zero only on a mechanical finding | `make check-change`, the implementer |
-| `- Asks a person: COMMANDS` | the tool's commands that stop for an answer | the lead: prototype and live-iteration tasks only |
+| `schema` | `1` | every command: a newer schema asks for a newer xs |
+| `work.wip_limit` | a number; absent: none | `xs start` |
+| `specs.approval` | `owner` (default), `none` | `xs spec ready` |
+| `adrs.max` | a number; absent: none | `xs adr proposed` |
+| `decisions.by` | `owner` (default), `forum` | the lead, the forum |
+| `land.merge_train` | `local` (default), `github`, `gitlab` | `land` (`LAND_FORGE` overrides it) |
+| `checks.change` | a command; empty: `make check-change` if the Makefile has it | `land` (`CHECK_CHANGE` overrides it) |
+| `checks.gate` | a command, default `make check` | the integrator (`CHECK_GATE`, `CHECK`) |
+| `checks.docs` | a command; empty: `make check-docs` if the Makefile has it | the integrator (`CHECK_DOCS`) |
+| `checks.release` | a command | a release (`CHECK_RELEASE`) |
+| `checks.forget_build` | a command; empty: `make forget-build` if the Makefile has it | the integrator (`FORGET_BUILD`) |
+| `agents.<name>` | a headless command reading the brief on its input | `xs start --run <name>` |
+| `plan.required` | `false` (default), `true` | the guard: no write before a plan |
+| `plan.step_lines` | a number, default 400 | `xs plan`: a warning, never a refusal |
+| `plan.exclude` | globs | the line count of a plan's steps |
+| `design.tool` | the skill or agent that owns the look | the lead, the implementer, the reviewer ([Design tools](design-tools.md)) |
+| `design.check` | checks the rendered pages; non-zero only on a mechanical finding | `make check-change`, the implementer |
+| `design.asks_person` | the tool's commands that stop for an answer | the lead: prototype and live-iteration tasks only |
+| `metrics.thresholds` | e.g. `"lead time p90 under 24 h"` | the retrospective |
+
+`- Merge gate: human` stays a line of `AGENTS.md`: a rule for the team ([Adopt in a team](adopt-in-a-team.md)), enforced by branch protection, not by xs.
+
+`xs config` shows each value and its source, `xs config get <key>` prints one as a script reads it, `xs config check` validates the file, `xs config migrate` writes it from an older `AGENTS.md` and removes the lines there (`--dry-run` prints it, `--keep-agents-md` leaves `AGENTS.md` alone). `xs init` in a repo whose `AGENTS.md` states settings writes them to `xs.toml`.
 
 ## Environment
 
 | Variable | Default | Effect |
 |---|---|---|
-| `CHECK_CHANGE` | `make check-change`, if the Makefile has it | what a branch passes at delivery |
-| `CHECK_GATE` | `make check` | what each round passes before `main` moves (`CHECK` is its old name) |
-| `CHECK_DOCS` | `make check-docs`, if the Makefile has it | what a green round passes in place of the gate when `main` gained only specs and ADRs under it |
-| `CHECK_RELEASE` | none | what `main` passes before a release |
-| `FORGET_BUILD` | `make forget-build`, if the Makefile has it | what the integrator runs in a landed worktree just before removing it, to free what the repo keeps outside it (a build folder); its failure never stops the removal |
+| `CHECK_CHANGE` | `checks.change` of `xs.toml` | what a branch passes at delivery |
+| `CHECK_GATE` | `checks.gate` of `xs.toml` | what each round passes before `main` moves (`CHECK` is its old name) |
+| `CHECK_DOCS` | `checks.docs` of `xs.toml` | what a green round passes in place of the gate when `main` gained only specs and ADRs under it |
+| `CHECK_RELEASE` | `checks.release` of `xs.toml` | what `main` passes before a release |
+| `FORGET_BUILD` | `checks.forget_build` of `xs.toml` | what the integrator runs in a landed worktree just before removing it, to free what the repo keeps outside it (a build folder); its failure never stops the removal |
 | `MAIN` | `main` | the base branch |
-| `LAND_FORGE` | the `Merge train` line | `github` or `gitlab`: overrides it |
+| `LAND_FORGE` | `land.merge_train` | `github` or `gitlab`: overrides it |
 | `XS_LEDGER` | `xs-ledger` | the ledger's branch |
 | `XS_NO_PUSH` | unset | `1` keeps the ledger local in a team |
 | `XS_LEDGER_SIGN` | unset | `1` signs the ledger's commits |
