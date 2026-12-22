@@ -1050,7 +1050,8 @@ repo cfgnew && "$xs" init >/dev/null && cmp -s xs.toml "$here/template/xs.toml" 
 [ -z "$("$xs" config get work.wip_limit)" ] && "$xs" config check | grep -q valid || fail "the template's xs.toml does not read"
 
 # xs plan: the size of the work is weighed before any code; a large step warns and never refuses
-repo plan && "$xs" init >/dev/null 2>&1 && sed -e 's/^required = false$/required = true/' -e 's/^exclude = \[\]$/exclude = ["*.json"]/' xs.toml > x && mv x xs.toml
+repo plan && "$xs" init >/dev/null 2>&1 && sed -e 's/^required = false$/required = true/' -e 's/^exclude = \[\]$/exclude = ["*.json"]\
+step_lines = 400/' xs.toml > x && mv x xs.toml
 git add -A && git commit -q -m adopt && "$xs" file "Planned" >/dev/null && "$xs" start T01 --branch p1 >/dev/null || fail "plan: setup failed"
 task=$(ls .xs/ledger/tasks/T01-*.md)
 gw() { python3 "$here/adapters/claude-code/guard" <<<"{\"tool_name\": \"Write\", \"tool_input\": {\"file_path\": \"$1\"}}"; }
