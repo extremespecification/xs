@@ -16,7 +16,7 @@ You build one task. The brief names the task, the worktree, the branch, the file
 ## Rules
 
 - Work only in the worktree named in the brief. Run every command there. Never modify, stage or commit anything outside it, except the Plan and Done sections of your task's file in `.xs/ledger/tasks/`, which `land` commits when it closes the task.
-- Before any code, plan: read the code the task touches, write in the task file a section `## Plan` of steps that each land on their own, one line each, `1. ~120 lines: <what> (<files>)`, the lines counted without test data and generated files, and run `xs plan T<nn>`. A step over `plan.step_lines` gets a warning: deliver it in steps with `land --keep`, or report in point 5 that the task should be split. Where `plan.required` is set, the guard refuses your writes until the plan is recorded.
+- Before any code, plan: read the code the task touches, write in the task file a section `## Plan` of steps that each land on their own, one line each, `1. ~120 lines: <what> (<files>)`, the lines counted without test data and generated files, and run `xs plan T<nn>`. There is no line limit: finish the whole task on its branch, as one atomic change one review reads. Where `plan.required` is set, the guard refuses your writes until the plan is recorded.
 - Never weaken or delete an invariant test.
 - Reuse existing components and modules. A new one needs a reason in your report.
 - Ship with every fix a test that fails without it. Revert the fix once and confirm that the test fails.
@@ -53,4 +53,4 @@ In this order, short:
 2. Commits: hash and subject.
 3. Checks run, and their results.
 4. What you did not verify, and why.
-5. Deviations from the brief, gaps in the spec, discoveries, leftovers. The lead routes each item to a task, a rule or the Log.
+5. Deviations from the brief, gaps in the spec, discoveries, leftovers. A leftover of the task's own scope is finished before you report, never left for another task. The lead routes each remaining item to the Log, a rule, a decision, or a task only for work outside every existing task.

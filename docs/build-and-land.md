@@ -44,7 +44,7 @@ With `OTEL_EXPORTER_OTLP_ENDPOINT` set, each run also goes to your observability
 
 ## The cycle of one task
 
-An implementer builds the task and reports in five points. The lead routes the report. A new reviewer reads the diff, without running it. On a critical task, or one that crosses a trust boundary (an input from outside, an endpoint, a permission, a query built from input, a new dependency, secrets or personal data), a second reviewer reads the same diff for security alone, on the Security brief (`skills/lead/briefs.md`), on the strongest model; it reads `THREAT_MODEL.md`, and its finding is `must-fix` when it breaks a rule recorded there or traces a path from an input to a harm. The lead merges the two reports and triages each finding; an implementer on the Fix brief patches the ones routed to patch. The lead reruns the checks. Review and fix repeat for at most five rounds ([PROTOCOL §6](../PROTOCOL.md#review)).
+An implementer builds the task and reports in five points. The lead routes the report. A new reviewer reads the diff, without running it. On a critical task, or one that crosses a trust boundary (an input from outside, an endpoint, a permission, a query built from input, a new dependency, secrets or personal data), a second reviewer reads the same diff for security alone, on the Security brief (`skills/lead/briefs.md`), on the strongest model; it reads `THREAT_MODEL.md`, and its finding is `must-fix` when it breaks a rule recorded there or traces a path from an input to a harm. The lead merges the two reports and triages each finding; an implementer on the Fix brief patches the ones routed to patch. The lead reruns the checks. A must-fix is patched inside the task, before it lands; should-fix and nit stay in the report. Review and fix repeat for at most two rounds, the second checking only the must-fix patches ([PROTOCOL §6](../PROTOCOL.md#review)).
 
 ### Route the report
 
@@ -53,7 +53,7 @@ Point 5 of the implementer's report lists deviations, gaps and leftovers. The le
 | Item from T42 | Signal | Destination |
 |---|---|---|
 | `billing/totals.py` rounds per line; the ledger rounds per invoice | invariant touched (S04 I1) | a question to Ada, then a Log line |
-| The export reuses a date parser with no test | none | T45, `todo`, p3 |
+| The export reuses a date parser with no test, inside T42's scope | none | finished in T42 before it lands, no new task |
 | Agents keep formatting the whole tree | none | a rule proposal for `AGENTS.md` |
 
 A discovered task with a signal becomes a `decision` task for the owner of the artifact. Only the lead writes the Log, with `xs spec S04 noted|deviated|approved "line"`.

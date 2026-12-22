@@ -43,7 +43,7 @@ XS names no model and says nothing of how to run one. Which models the person ha
 
 ## Levels
 
-Every question that would wait for the owner, the lead's, point 5 of an implementer's report, a reviewer's finding whose answer belongs to a person, gets the level its wrong answer would cost. Choose the level, state why in one line, and record it.
+First set aside the choices of law: they skip the forum (What reaches the owner, 2). Every other question that would wait for the owner, technical or of product, the lead's, point 5 of an implementer's report, a reviewer's finding whose answer belongs to a person, gets the level its wrong answer would cost. Choose the level, state why in one line, and record it.
 
 | Level | When | Who decides |
 |---|---|---|
@@ -83,7 +83,7 @@ At level 2, for each question:
 Only:
 
 1. **An ambiguity of the spec**: readings that change what a user or the domain observes, that the spec, the ADRs, `CONTEXT.md` and the code do not settle, and on which the forum stays split at level 2 after the second round.
-2. **A fact of the domain the sources do not hold**: a law, a contract, a customer's word.
+2. **A fact of the domain the sources do not hold**: a contract, a customer's word. **And every choice of law**: where two readings, or two possible norms, give different answers, the forum never decides, even when all its seats agree and even when a seat cites a source. Put it to the owner, or to the professional of the domain where the repo names one, and leave the code without an answer until it comes. A question that mixes the two is split: the forum takes the technical part.
 3. **A rule reversed**: a decision of an accepted ADR turned to an option it rejected or to its opposite; an invariant removed or weakened; a requirement of a `ready` spec changed in what a user observes; a prescriptive rule of `DESIGN.md` or `THREAT_MODEL.md` relaxed.
 
 An addition, a clarification or an alignment of an ADR or of a `ready` spec is not a rule reversed: the forum decides it at level 2 when all three seats agree, each with high confidence. Edit it into the ADR that owns its area and record `xs adr <nnnn> amended "<section>: <what changed> (<commit>)"`, or record a spec's with `xs spec <id> deviated`. A new ADR only for an area no ADR owns.

@@ -49,7 +49,7 @@ HELP = [
         ("xs unblock T12", "Resume a blocked task."),
         ("xs detach T12", "Take a task in progress off its branch and back to todo, so land of that branch closes the others and not T12."),
         ("xs drop T12 \"why\"", "Abandon T12."),
-        ("xs review T12", "Open a review round for a task in doing (PROTOCOL §6)."),
+        ("xs review T12 [--owner \"<reason>\"]", "Open a review round for a task in doing (PROTOCOL §6): two at most per delivery, a third only by the owner."),
         ("xs reviewed T12 approve|changes [--must-fix N]", "Record the verdict of the round and its must-fix findings."),
         ("xs void T12 task.closed 2026-11-20T10:02:10Z \"reason\"", "Cancel a wrong event with a later one."),
     ]),
@@ -1148,19 +1148,31 @@ def open_round(tid, evs):
     return None if any(e["kind"] == "review.verdict" and e["kv"].get("round") == rnd for e in evs[starts[-1] + 1:]) else rnd
 
 
+REVIEW_ROUNDS = 2  # per delivery, PROTOCOL §6
+
+
 def cmd_review(args):
-    """The lead opens a review round of a doing task; the tool counts the rounds, so that
-    "stop after five review rounds" reads from the ledger."""
+    """The lead opens a review round of a doing task; the tool counts the rounds of a delivery, those
+    since the task or a step of it last landed, and refuses a third unless the owner asked for it."""
+    owner = opt(args, "--owner")
     if len(args) != 1:
-        die("usage: xs review T12")
+        die('usage: xs review T12 [--owner "<reason>"]')
     tid = args[0]
     find(tid)
 
     def prepare():
         if status_of(tid) != "doing":
             die(f"{tid} is {status_of(tid) or 'without a status'}: only a doing task is reviewed")
-        rnd = 1 + sum(e["kind"] == "review.started" for e in events() if e["subj"] == tid)
-        return [ev(tid, "review.started", round=rnd, by=actor())], [], f"xs: review {tid} round {rnd}", rnd
+        rnd = 1
+        for e in events():
+            if e["kind"] == "landed" and tid in (e["subj"], *e["kv"].get("step", "").split(",")):
+                rnd = 1
+            elif e["kind"] == "review.started" and e["subj"] == tid:
+                rnd += 1
+        if rnd > REVIEW_ROUNDS and not owner:
+            die(f"{tid} had its {REVIEW_ROUNDS} review rounds: land it, unless a blocking defect is left (PROTOCOL §6), which "
+                f"returns to Definition. Only the owner opens another: xs review {tid} --owner \"<reason>\"")
+        return [ev(tid, "review.started", round=rnd, by=actor(), owner=words(owner) if owner else None)], [], f"xs: review {tid} round {rnd}", rnd
     print(f"{tid} review round {txn(prepare)}")
 
 
@@ -1183,9 +1195,8 @@ def cmd_reviewed(args):
         return [ev(tid, "review.verdict", verdict=verdict, round=rnd, must_fix=must, by=actor())], [], f"xs: reviewed {tid} round {rnd}", rnd
     rnd = txn(prepare)
     print(f"{tid} review round {rnd} {verdict}")
-    if verdict == "changes" and int(rnd) >= 5:
-        print(f"xs: warning: round {rnd} asks for changes; PROTOCOL §6 says stop after five review rounds "
-              "and return to Definition", file=sys.stderr)
+    if verdict == "changes" and int(rnd) >= REVIEW_ROUNDS:
+        print(f"xs: round {rnd} was the last: patch and land; only a blocking defect (PROTOCOL §6) returns to Definition", file=sys.stderr)
 
 
 STEP = re.compile(r"^\s*(\d+)\.\s+~?\s*(\d+)\s+lines?\s*:\s*(\S.*)$", re.I)
@@ -2125,7 +2136,7 @@ def overview_data(hours=24):
                         key=lambda i: int(i[1:]) if i[1:].isdigit() else 0, reverse=True)
     p1 = sorted((t for t in ts.values() if t["priority"] == "p1" and t["status"] in ("todo", "open", "blocked")),
                 key=lambda t: int(t["id"][1:]) if t["id"][1:].isdigit() else 0, reverse=True)
-    recent = [dict(at=e["at"], kind="landed" if e["kind"] == "landed" else "ejected", task=e["subj"] if e["subj"] != "-" else "",
+    recent = [dict(at=e["at"], kind="landed" if e["kind"] == "landed" else "ejected", **task_landed(e),
                    branch=e["kv"].get("branch", ""), commit=e["kv"].get("commit", ""), reason=e["kv"].get("reason", ""))
               for e in evs if e["kind"] in ("landed", "land.ejected") and e["at"] >= since]
     for r in recent:
@@ -2178,6 +2189,12 @@ def ago(at, nowt):
     except ValueError:
         return at
     return f"{s // 86400}d" if s >= 86400 else f"{s // 3600}h" if s >= 3600 else f"{s // 60}m" if s >= 60 else f"{s}s"
+
+
+def task_landed(e):
+    """The task of a landing or an ejection; for a step (land --keep) the tasks it carried, still in progress."""
+    step = e["kv"].get("step", "") if e["subj"] == "-" else ""
+    return dict(task=step.replace(",", ", ") if step else e["subj"] if e["subj"] != "-" else "", step=bool(step))
 
 
 def collapse(recent):
@@ -2248,7 +2265,7 @@ def overview_rows(o):
     rec = collapse(o["recent"])[::-1]
     landed = sum(r["times"] for r in rec if r["kind"] == "landed")
     rrows = [[(r["at"][5:16].replace("T", " "), "dim"), (r["kind"], RECENT_STYLE.get(r["kind"], "")),
-              (r["task"] or "·", "bold" if r["task"] else "dim"), (r["branch"] if r["kind"] in ("landed", "ejected") else r.get("title", ""), ""),
+              ((r["task"] or "·") + (" (step)" if r.get("step") else ""), "bold" if r["task"] else "dim"), (r["branch"] if r["kind"] in ("landed", "ejected") else r.get("title", ""), ""),
               (r["commit"][:9] if r["commit"] else r["reason"], "dim" if r["commit"] else "red"),
               (f"×{r['times']}" if r["times"] > 1 else "", "yellow")] for r in rec] or [[("nothing landed or closed", "dim")]]
     live = sum(bool(a["processes"]) for a in o["active"]) + sum(a["state"] == "running" for a in o["agents"])
@@ -2577,7 +2594,7 @@ def train_data(last=5):
     rounds = list(known.values())
     rounds.sort(key=lambda g: g["at"])
     secs = sorted(g["seconds"] for g in rounds)
-    outcomes = [dict(at=e["at"], kind="landed" if e["kind"] == "landed" else "ejected", task=e["subj"] if e["subj"] != "-" else "",
+    outcomes = [dict(at=e["at"], kind="landed" if e["kind"] == "landed" else "ejected", **task_landed(e),
                      branch=e["kv"].get("branch", ""), commit=e["kv"].get("commit", ""), reason=e["kv"].get("reason", ""),
                      by=e["kv"].get("by", ""))
                 for e in events() if e["kind"] in ("landed", "land.ejected")]
@@ -2670,7 +2687,7 @@ def train_print(o):
         print("  nothing yet")
     table([[(f"{ago(r['at'], nowt)} ago", "dim"),
             ("landed" if r["kind"] == "landed" else "ejected " + r["reason"], "green" if r["kind"] == "landed" else "red bold"),
-            (r["task"] or "no task", "bold" if r["task"] else "dim"), r["branch"],
+            ((r["task"] or "no task") + (" (step)" if r["step"] else ""), "bold" if r["task"] else "dim"), r["branch"],
             (" · ".join(x for x in (f"run {dur(r['exec_s'])}" if r["exec_s"] is not None else "",
                                     f"lead {dur(r['lead_s'])}" if r["lead_s"] is not None else "",
                                     "forge" if r["by"] == "forge" else "", f"x{r['times']}" if r.get("times", 1) > 1 else "") if x), "dim")]
@@ -3148,6 +3165,13 @@ def cmd_integrate(args):
         return sorted((t for t, d in state().items() if re.match(r"T\d+$", t) and d.get("status") == "landing" and d.get("branch") == branch),
                       key=lambda t: int(t[1:])) or ["-"]
 
+    def step_of(e, t):
+        """The tasks in progress a step (land --keep) carries, for its event under -: it ends none of them."""
+        if t != "-" or not e["keep"]:
+            return None
+        return ",".join(sorted((s for s, d in state().items() if re.match(r"T\d+$", s) and d.get("branch") == e["branch"]
+                                and d.get("status") in ("doing", "blocked")), key=lambda s: int(s[1:])))
+
     def reset():
         if not os.path.isdir(tw):
             git("worktree", "add", "-q", "--detach", tw, main)
@@ -3155,7 +3179,7 @@ def cmd_integrate(args):
         run("clean", "-qfd")  # untracked build caches in ignored folders stay: the next round compiles less
 
     def eject(e, reason, detail):
-        lines = [ev(t, "land.ejected", branch=e["branch"], reason=reason, by="land") for t in tasks_closed(e["branch"])]
+        lines = [ev(t, "land.ejected", branch=e["branch"], reason=reason, step=step_of(e, t), by="land") for t in tasks_closed(e["branch"])]
         log_events(lines, f"land: eject {e['branch']} ({reason})")
         outcome(e, f"ejected {reason}\n{detail}\n")
         say(f"ejected {e['branch']}: {reason}. {detail}")
@@ -3225,7 +3249,8 @@ def cmd_integrate(args):
             if not base:
                 return False  # main moved under the round: rebuild it
         head = git("rev-parse", "--short", main)
-        lines = [ev(t, "landed", status="done" if t != "-" else None, on=main, commit=head, branch=e["branch"], by="land")
+        lines = [ev(t, "landed", status="done" if t != "-" else None, on=main, commit=head, branch=e["branch"],
+                    step=step_of(e, t), by="land")
                  for e in picked for t in tasks_closed(e["branch"])]
         log_events(lines + stale, "land: " + " ".join(e["branch"] for e in picked))  # main has moved: never stop here
         for e in picked:

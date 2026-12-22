@@ -187,12 +187,13 @@ grep -qE ' T02 review\.verdict verdict=changes round=1 must_fix=1 by=test$' $L |
 "$xs" reviewed T02 approve >/dev/null 2>&1 && fail "xs reviewed recorded a second verdict for round 1"
 "$xs" review T02 >/dev/null && "$xs" reviewed T02 approve >/dev/null || fail "xs review did not open round 2"
 grep -qE ' T02 review\.verdict verdict=approve round=2 must_fix=0 by=test$' $L || fail "xs reviewed wrote no approval"
-for r in 3 4; do
-  "$xs" review T02 >/dev/null
-  "$xs" reviewed T02 changes --must-fix 2 2>&1 >/dev/null | grep -q 'stop after' && fail "xs reviewed warned on round $r, before the fifth"
-done
-"$xs" review T02 >/dev/null
-"$xs" reviewed T02 changes --must-fix 2 2>&1 >/dev/null | grep -q 'stop after five review rounds' || fail "xs reviewed did not warn on round 5"
+"$xs" review T02 >/dev/null 2>&1 && fail "xs review opened a third round without the owner"
+"$xs" review T02 --owner "read it again" >/dev/null || fail "xs review refused the owner's third round"
+grep -qE ' T02 review\.started round=3 by=test owner=read_it_again$' $L || fail "xs review did not record who asked for the third round"
+"$xs" reviewed T02 changes --must-fix 2 2>&1 >/dev/null | grep -q 'was the last' || fail "xs reviewed did not say the rounds are over"
+echo "$(date -u +%FT%TZ) project/x - landed on=main branch=a-step step=T02 by=land" >> $L && git -C .xs/ledger commit -q -m "a step of T02 landed" -- EVENTS.log
+"$xs" review T02 >/dev/null 2>&1 || fail "xs review did not count anew after a step of the task landed"
+grep -qE ' T02 review\.started round=1 by=test$' <(tail -1 $L) || fail "the first round after a landed step is not round 1"
 "$xs" status T02 | grep -q '^T02: doing' || fail "a review changed the task's state"
 "$here/scripts/flow" >/dev/null || fail "flow failed on the review events"
 echo 'WIP limit: 2' > AGENTS.md && git commit -q -m wip -- AGENTS.md
@@ -273,10 +274,10 @@ printf -- '---\nowner: test\n---\n\n## Outcome\n\nd.\n' > project/specs/S04-d.md
 "$xs" spec S04 opened >/dev/null && "$xs" spec S04 dropped >/dev/null
 out=$("$xs" spec S04 ready 2>&1) && fail "xs spec ready revived a dropped spec"
 grep -q 'never reopens' <<<"$out" || fail "xs spec ready refused a dropped spec for another reason: $out"
-# a branch that closes no task lands too: one landed event with no task
+# a step of a task lands too: one landed event under -, which names the task still in progress
 (cd .xs/worktrees/t02 && echo notes > notes.txt && git add notes.txt && git commit -q -m "T02 notes" && CHECK=true "$here/scripts/land" --keep >/dev/null) ||
   fail "land failed on a branch that closes no task"
-grep -qE ' - landed on=main commit=[0-9a-f]+ branch=t02 by=land$' $L || fail "land wrote no landed event for a branch that closes no task"
+grep -qE ' - landed on=main commit=[0-9a-f]+ branch=t02 step=T02,T03 by=land$' $L || fail "land wrote no landed event naming T02 and T03 for a step: $(grep 'branch=t02' $L)"
 
 # memory: an agent proposes, the owner promotes; landing marks stale what the change touched; reads are recalls
 export XS_HOME="$t/home" XS_SESSION=s1
@@ -628,6 +629,8 @@ grep -q 'ejected b5: red' <<<"$out" || fail "the integrator did not eject the re
 git rev-parse -q --verify b4 >/dev/null && git rev-parse -q --verify b5 >/dev/null || fail "an ejected branch was removed"
 grep -q ' - land.ejected branch=b4 reason=conflict by=land$' .xs/ledger/EVENTS.log || fail "the ejection is not in the ledger"
 git log --format=%s main | grep -q '^land' && fail "the integrator committed bookkeeping on main"
+grep -E ' - landed .*branch=b1 ' .xs/ledger/EVENTS.log | grep -q 'step=' && fail "a land --no-task was recorded as a step"
+"$xs" train --last 9 | grep -qE 'landed +no task +b1' || fail "xs train does not say no task of a land --no-task"
 # a task filed while the gate runs writes the ledger, not main: the round still lands at its first try
 before=$(wc -l < "$t/runs")
 mkdir "$common/xs-integrate.lock" && echo $$ > "$common/xs-integrate.lock/pid"
@@ -895,6 +898,15 @@ grep -q 'T02 on lc1 has no Done section' <<<"$out" && grep -q 'land --keep' <<<"
 out=$(cd .xs/worktrees/lc1 && CHECK=true "$here/scripts/land" --keep 2>&1) || fail "land --keep failed: $out"
 "$xs" status T01 | grep -q '^T01: doing' && "$xs" status T02 | grep -q '^T02: doing' || fail "land --keep closed a task"
 [ -d .xs/worktrees/lc1 ] && [ "$(git rev-parse lc1)" = "$(git rev-parse main)" ] || fail "land --keep did not keep lc1 at what landed"
+# the step names the tasks it carries, still in progress, and train and overview show them in place of "no task"
+grep -qE ' - landed on=main commit=[^ ]+ branch=lc1 step=T01,T02 by=land$' $L || fail "a step landed without its tasks: $(tail -3 $L)"
+"$xs" train | grep -qE 'landed +T01, T02 \(step\) +lc1' || fail "xs train did not name the tasks of a step: $("$xs" train)"
+"$xs" overview | grep -qE 'landed +T01, T02 \(step\) +lc1' || fail "xs overview did not name the tasks of a step"
+"$xs" train --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["recent"][0]; assert (r["task"], r["step"]) == ("T01, T02", True), r' || fail "xs train --json did not mark the step"
+echo r > .xs/worktrees/lc1/r.txt && git -C .xs/worktrees/lc1 add r.txt && git -C .xs/worktrees/lc1 commit -q -m "red step"
+(cd .xs/worktrees/lc1 && CHECK=false CHECK_GATE=false "$here/scripts/land" --keep >/dev/null 2>&1) && fail "a red step landed"
+grep -qE ' - land.ejected branch=lc1 reason=red step=T01,T02 by=land$' $L || fail "a red step was ejected without its tasks: $(tail -3 $L)"
+git -C .xs/worktrees/lc1 reset -q --hard main
 "$xs" overview --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["owner"]["unclosed"] == []' || fail "overview flagged a step landed with --keep"
 printf '\n## Done\n\n- Proof: `true`.\n' >> .xs/ledger/tasks/T02-midway.md
 echo v > .xs/worktrees/lc1/e.txt && git -C .xs/worktrees/lc1 add e.txt && git -C .xs/worktrees/lc1 commit -q -m "T02 work"

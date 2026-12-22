@@ -43,8 +43,6 @@ forget_build = ""
 [plan]
 # the guard denies an implementer's first write until its task has a plan (xs plan)
 required = false
-# the lines a step of a plan should stay under; a warning, never a refusal
-step_lines = 400
 # globs the line count leaves out: fixtures, test data, generated files
 exclude = []
 

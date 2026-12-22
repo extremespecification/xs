@@ -43,7 +43,7 @@ SETTINGS = {
     "design.check": ("str", "", None, (), "checks the rendered pages; non-zero only on a mechanical finding"),
     "design.asks_person": ("list", [], None, (), "the design tool's commands that stop for an answer"),
     "plan.required": ("bool", False, None, (), "the guard denies an implementer's first write until its task has a plan (xs plan)"),
-    "plan.step_lines": ("int", 400, None, (), "the lines a step of a plan should stay under; a warning, never a refusal"),
+    "plan.step_lines": ("int", 0, None, (), "0: no limit; else the lines over which xs plan warns, never a refusal"),
     "plan.exclude": ("list", [], None, (), "globs the line count leaves out: fixtures, test data, generated files"),
 }
 # a table of free keys: [agents] name = "headless command" (xs start --run <name>)

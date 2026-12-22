@@ -27,7 +27,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `xs close T12 [--yes]` | closes T12 once its Done section holds the proof: `done` at once when it has nothing to land, and its clean worktree and branch go. On a branch with work not on main it asks first (refuses without a terminal, unless `--yes`): `land` closes the task and delivers in one step. |
 | `xs answer T12 ["answer"]` | the owner answers a decision task and closes it. |
 | `xs block T12 "reason"`, `xs unblock T12`, `xs drop T12 "why"` | set a task aside, bring it back, abandon it. |
-| `xs review T12`, `xs reviewed T12 approve\|changes [--must-fix N]` | open a review round and record its verdict. |
+| `xs review T12 [--owner "<reason>"]`, `xs reviewed T12 approve\|changes [--must-fix N]` | open a review round and record its verdict. Two rounds at most since the task or a step of it last landed: a third is refused without `--owner`. |
 | `xs void T12 KIND AT "reason"` | cancel a wrong event with a later one. |
 
 ### Agents and handoff
@@ -101,7 +101,7 @@ Every command, setting and event of the toolset, on one page. The guides show th
 | `checks.forget_build` | a command; empty: `make forget-build` if the Makefile has it | the integrator (`FORGET_BUILD`) |
 | `agents.<name>` | a headless command reading the brief on its input | `xs start --run <name>` |
 | `plan.required` | `false` (default), `true` | the guard: no write before a plan |
-| `plan.step_lines` | a number, default 400 | `xs plan`: a warning, never a refusal |
+| `plan.step_lines` | a number, default 0 (no limit) | `xs plan`: a warning, never a refusal |
 | `plan.exclude` | globs | the line count of a plan's steps |
 | `design.tool` | the skill or agent that owns the look | the lead, the implementer, the reviewer ([Design tools](design-tools.md)) |
 | `design.check` | checks the rendered pages; non-zero only on a mechanical finding | `make check-change`, the implementer |
@@ -153,7 +153,7 @@ The line is the stable contract: a new kind is an addition, a changed one needs 
 |---|---|
 | `task.filed`, `question.asked`, `task.started`, `task.closed`, `question.answered`, `task.blocked`, `task.unblocked`, `task.detached`, `task.dropped` | the task commands |
 | `review.started`, `review.verdict` | `xs review`, `xs reviewed` |
-| `landed`, `land.ejected` | the integrator, or `xs sync` with a forge |
+| `landed`, `land.ejected` | the integrator, or `xs sync` with a forge; under `-` with `step=T42,T43` for a step (`land --keep`) of tasks still in progress, under `-` alone for `land --no-task` |
 | `agent.started`, `agent.stopped`, `agent.finished` | `xs agent`, its hooks, `xs start --run` |
 | `task.handed_off`, `task.taken_over` | `xs handoff`, `xs takeover` |
 | `spec.*`, `adr.*` | `xs spec`, `xs adr` |

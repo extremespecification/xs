@@ -116,8 +116,9 @@ def report(events, since, until, prompts=None, explain=False):
         idle = [hours(e["at"], r["at"] if r else min(until, dt.datetime.now(dt.timezone.utc))) for e, r in stops]
         out.append("time stopped by a usage limit: " + (f"{sum(idle):.1f} h over {len(idle)} stops, {sum(not r for _, r in stops)} not resumed"
                                                          if idle else "no agent.stopped reason=limit"))
-        bare = sum(e["kind"] == "landed" and e["subj"] == "-" and inside(e) for e in events)
-        out.append(f"landings without a task: {bare}")
+        bare = sum(e["kind"] == "landed" and e["subj"] == "-" and "step" not in e and inside(e) for e in events)
+        steps = sum(e["kind"] == "landed" and e["subj"] == "-" and "step" in e and inside(e) for e in events)
+        out.append(f"landings without a task: {bare}; steps of a task in progress: {steps}")
         opened, resolved = first(events, ("incident.opened",)), first(events, ("incident.resolved",))
         opened = {s: e for s, e in opened.items() if inside(e)}
         ttr = sorted(hours(e["at"], resolved[s]["at"]) for s, e in opened.items() if s in resolved and resolved[s]["at"] < until)
@@ -135,6 +136,7 @@ def selftest():
 2026-11-02T09:00:00Z project/x T3 task.filed status=todo type=task priority=p3
 2026-11-02T09:00:00Z project/x 0001 adr.proposed
 2026-11-02T10:00:00Z project/x - landed on=main
+2026-11-02T10:30:00Z project/x - landed on=main branch=b step=T3 by=land
 2026-11-02T11:00:00Z project/x 0002 adr.proposed
 2026-11-02T12:00:00Z project/x 0002 adr.retired reason=removed
 2026-11-02T13:00:00Z project/x T4 task.filed status=todo type=task priority=p2
@@ -157,7 +159,7 @@ def selftest():
     assert out[5] == "6 spec deviations per approved spec: no spec.approved events", out[5]
     assert out[7] == "cycle time, started to main: p50 2.0 h, p90 2.0 h (over 1 of 1 landed: starts exist only from xs start)", out[7]
     assert out[-3] == "time stopped by a usage limit: 2.0 h over 1 stops, 0 not resumed", out[-3]
-    assert out[-2] == "landings without a task: 1", out[-2]
+    assert out[-2] == "landings without a task: 1; steps of a task in progress: 1", out[-2]
     assert out[-1] == "time to restore: p50 2.0 h, max 2.0 h (2 of 3 resolved)", out[-1]
     print("flow: selftest ok")
 
